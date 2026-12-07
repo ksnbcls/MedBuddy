@@ -1,0 +1,34 @@
+@import './reset.css';
+@import './theme.css';
+
+body {
+  background-color: var(--mb-bg);
+  color: var(--mb-text);
+  transition:
+    background-color 0.2s ease,
+    color 0.2s ease;
+}
+
+/* 页面级通用容器 */
+.mb-page {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+  max-width: 1440px;
+  margin: 0 auto;
+}
+
+/* 通用面板：圆角 + 细边框 + 轻阴影 */
+.mb-panel {
+  background-color: var(--mb-surface);
+  border: 1px solid var(--mb-border);
+  border-radius: var(--mb-radius-card);
+  box-shadow: var(--mb-shadow-card);
+}
+
+/* Element Plus 卡片与主题对齐 */
+.el-card {
+  --el-card-bg-color: var(--mb-surface);
+  --el-card-border-color: var(--mb-border);
+  border-radius: var(--mb-radius-card);
+}
