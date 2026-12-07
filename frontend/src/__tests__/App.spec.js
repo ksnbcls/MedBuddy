@@ -48,15 +48,18 @@ describe('App', () => {
     expect(wrapper.text()).toContain('待办事项')
     expect(wrapper.text()).toContain('最近会诊记录')
     expect(wrapper.text()).toContain('演示数据')
+    expect(wrapper.findAll('.stat-card')).toHaveLength(4)
   })
 
-  it('renders the doctor menu in the sidebar', () => {
+  it('renders the 6-item doctor menu in the sidebar', () => {
     const { wrapper } = mountApp()
     const menuItems = wrapper.findAll('.el-menu-item')
+    const labels = menuItems.map((item) => item.text())
 
-    expect(menuItems).toHaveLength(7)
-    expect(menuItems.map((item) => item.text())).toContain('病例管理')
-    expect(menuItems.map((item) => item.text())).toContain('AI 会诊')
+    expect(menuItems).toHaveLength(6)
+    expect(labels).toEqual(['工作台', '患者管理', 'AI 辅助会诊', '报告审核', '会诊记录', '个人中心'])
+    expect(labels).not.toContain('病例管理')
+    expect(labels).not.toContain('专家库')
   })
 
   it('switches sidebar menus when the preview role changes', async () => {
@@ -74,6 +77,30 @@ describe('App', () => {
 
     expect(wrapper.findAll('.el-menu-item')).toHaveLength(7)
     expect(wrapper.text()).toContain('审计日志')
+
+    roleStore.setRole('doctor')
+    await flushPromises()
+
+    expect(wrapper.findAll('.el-menu-item')).toHaveLength(6)
+    expect(wrapper.text()).toContain('AI 辅助会诊')
+  })
+
+  it('switches role from the header and navigates to that role home', async () => {
+    const { wrapper, pinia } = mountApp()
+    const roleStore = useRoleStore(pinia)
+
+    const dropdown = wrapper.findComponent({ name: 'ElDropdown' })
+    expect(dropdown.exists()).toBe(true)
+
+    dropdown.vm.$emit('command', 'patient')
+
+    await vi.waitFor(() => {
+      expect(router.currentRoute.value.path).toBe('/home')
+    })
+    await flushPromises()
+
+    expect(roleStore.role).toBe('patient')
+    expect(wrapper.findAll('.el-menu-item')).toHaveLength(5)
   })
 
   it('renders the 404 page for unknown paths', async () => {
@@ -90,11 +117,12 @@ describe('App', () => {
 
     await wrapper.findAll('.el-menu-item')[1].trigger('click')
     await vi.waitFor(() => {
-      expect(router.currentRoute.value.path).toBe('/cases')
+      expect(router.currentRoute.value.path).toBe('/patients')
     })
     await flushPromises()
 
-    expect(wrapper.text()).toContain('模块建设中')
+    expect(wrapper.text()).toContain('患者总数')
+    expect(wrapper.text()).toContain('演示数据')
   })
 
   it('toggles the theme from the header toolbar', async () => {

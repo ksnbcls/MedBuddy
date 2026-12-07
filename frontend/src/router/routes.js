@@ -1,6 +1,11 @@
 import MainLayout from '@/layouts/MainLayout.vue'
 
 const DashboardView = () => import('@/views/DashboardView.vue')
+const PatientsView = () => import('@/views/doctor/PatientsView.vue')
+const ReportReviewView = () => import('@/views/doctor/ReportReviewView.vue')
+const MdtRecordsView = () => import('@/views/doctor/MdtRecordsView.vue')
+const MdtView = () => import('@/views/doctor/MdtView.vue')
+const ProfileView = () => import('@/views/ProfileView.vue')
 const PlaceholderView = () => import('@/views/PlaceholderView.vue')
 const NotFoundView = () => import('@/views/NotFoundView.vue')
 
@@ -14,6 +19,15 @@ export const moduleRoutes = [
     name: 'dashboard',
     component: DashboardView,
     meta: { title: '工作台', description: '医生/专家工作台' },
+  },
+  {
+    path: 'patients',
+    name: 'patients',
+    component: PatientsView,
+    meta: {
+      title: '患者管理',
+      description: '管理患者基本资料、健康档案及历史诊疗记录。',
+    },
   },
   {
     path: 'home',
@@ -54,12 +68,13 @@ export const moduleRoutes = [
   {
     path: 'profile',
     name: 'profile',
-    component: PlaceholderView,
+    component: ProfileView,
     meta: {
       title: '个人中心',
-      description: '账号资料、安全设置与通知偏好管理。',
+      description: '查看并维护个人资料、账号状态与通知偏好。',
     },
   },
+  // 保留备用：病例管理暂不进入医生端菜单，页面路由保留
   {
     path: 'cases',
     name: 'cases',
@@ -72,21 +87,22 @@ export const moduleRoutes = [
   {
     path: 'mdt',
     name: 'mdt',
-    component: PlaceholderView,
+    component: MdtView,
     meta: {
-      title: 'AI 会诊',
-      description: '多学科会诊任务创建、专家意见汇总与意见冲突消解。',
+      title: 'AI 辅助会诊',
+      description: '多人会诊室：医生实时讨论，后续接入 AI 分析意见。',
     },
   },
   {
     path: 'report-review',
     name: 'report-review',
-    component: PlaceholderView,
+    component: ReportReviewView,
     meta: {
       title: '报告审核',
-      description: '待审核报告的复核、批注与签发流程。',
+      description: '复核检查报告与 AI 分析意见，完成审核签发。',
     },
   },
+  // 保留备用：专家库暂不进入医生端菜单，页面路由保留
   {
     path: 'experts',
     name: 'experts',
@@ -99,10 +115,10 @@ export const moduleRoutes = [
   {
     path: 'mdt-records',
     name: 'mdt-records',
-    component: PlaceholderView,
+    component: MdtRecordsView,
     meta: {
       title: '会诊记录',
-      description: '历史会诊过程、结论与诊断依据追溯。',
+      description: '历史会诊过程、智能体意见与医生确认结果追溯。',
     },
   },
   {

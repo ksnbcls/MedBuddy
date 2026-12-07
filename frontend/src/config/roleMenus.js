@@ -46,10 +46,9 @@ export const roleMenus = {
   ],
   doctor: [
     { title: '工作台', path: '/dashboard', icon: 'Odometer' },
-    { title: '病例管理', path: '/cases', icon: 'Files' },
-    { title: 'AI 会诊', path: '/mdt', icon: 'ChatLineSquare' },
+    { title: '患者管理', path: '/patients', icon: 'UserFilled' },
+    { title: 'AI 辅助会诊', path: '/mdt', icon: 'ChatLineSquare' },
     { title: '报告审核', path: '/report-review', icon: 'DocumentChecked' },
-    { title: '专家库', path: '/experts', icon: 'UserFilled' },
     { title: '会诊记录', path: '/mdt-records', icon: 'Tickets' },
     { title: '个人中心', path: '/profile', icon: 'User' },
   ],

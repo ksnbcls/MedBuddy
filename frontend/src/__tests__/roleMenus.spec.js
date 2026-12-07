@@ -3,6 +3,18 @@ import { describe, expect, it } from 'vitest'
 import router from '../router'
 import { ROLE_DEFINITIONS, roleMenus } from '../config/roleMenus'
 
+const doctorTitles = ['工作台', '患者管理', 'AI 辅助会诊', '报告审核', '会诊记录', '个人中心']
+const patientPaths = ['/home', '/consultation', '/my-cases', '/reports', '/profile']
+const adminPaths = [
+  '/admin',
+  '/users',
+  '/experts-admin',
+  '/organizations',
+  '/permissions',
+  '/audit-logs',
+  '/settings',
+]
+
 describe('roleMenus 配置', () => {
   it('每个菜单项都能匹配到真实路由', () => {
     Object.entries(roleMenus).forEach(([role, menus]) => {
@@ -26,9 +38,31 @@ describe('roleMenus 配置', () => {
     })
   })
 
-  it('三套菜单数量与规划一致', () => {
+  it('医生端菜单为规划中的 6 项', () => {
+    expect(roleMenus.doctor).toHaveLength(6)
+    expect(roleMenus.doctor.map((item) => item.title)).toEqual(doctorTitles)
+  })
+
+  it('医生端不再包含病例管理与专家库', () => {
+    const titles = roleMenus.doctor.map((item) => item.title)
+    const paths = roleMenus.doctor.map((item) => item.path)
+
+    expect(titles).not.toContain('病例管理')
+    expect(titles).not.toContain('专家库')
+    expect(paths).not.toContain('/cases')
+    expect(paths).not.toContain('/experts')
+  })
+
+  it('/cases 与 /experts 路由保留备用', () => {
+    expect(router.resolve('/cases').name).toBe('cases')
+    expect(router.resolve('/experts').name).toBe('experts')
+  })
+
+  it('患者端与管理员端菜单不受影响', () => {
     expect(roleMenus.patient).toHaveLength(5)
-    expect(roleMenus.doctor).toHaveLength(7)
+    expect(roleMenus.patient.map((item) => item.path)).toEqual(patientPaths)
+
     expect(roleMenus.admin).toHaveLength(7)
+    expect(roleMenus.admin.map((item) => item.path)).toEqual(adminPaths)
   })
 })

@@ -1,6 +1,7 @@
 <script setup>
 import { computed } from 'vue'
 import { ElMessage } from 'element-plus'
+import StatCard from '@/components/common/StatCard.vue'
 
 const greeting = computed(() => {
   const hour = new Date().getHours()
@@ -154,23 +155,16 @@ function notifyDemo() {
     </header>
 
     <section class="stat-grid">
-      <article
+      <StatCard
         v-for="item in stats"
         :key="item.key"
-        class="stat-card mb-panel"
-        :class="`stat-card--${item.tone}`"
-      >
-        <div class="stat-card__top">
-          <span class="stat-card__icon">
-            <el-icon :size="18"><component :is="item.icon" /></el-icon>
-          </span>
-          <span class="stat-card__label">{{ item.label }}</span>
-        </div>
-        <p class="stat-card__value">
-          {{ item.value }}<span class="stat-card__unit">{{ item.unit }}</span>
-        </p>
-        <p class="stat-card__trend">{{ item.trend }}</p>
-      </article>
+        :title="item.label"
+        :value="item.value"
+        :unit="item.unit"
+        :trend="item.trend"
+        :icon="item.icon"
+        :tone="item.tone"
+      />
     </section>
 
     <div class="dashboard__columns">
@@ -286,73 +280,6 @@ function notifyDemo() {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 16px;
-}
-
-.stat-card {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  padding: 18px 20px;
-}
-
-.stat-card__top {
-  display: flex;
-  gap: 10px;
-  align-items: center;
-}
-
-.stat-card__icon {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 32px;
-  height: 32px;
-  border-radius: 10px;
-}
-
-.stat-card--teal .stat-card__icon {
-  color: var(--mb-tone-teal);
-  background-color: var(--mb-tone-teal-bg);
-}
-
-.stat-card--amber .stat-card__icon {
-  color: var(--mb-tone-amber);
-  background-color: var(--mb-tone-amber-bg);
-}
-
-.stat-card--violet .stat-card__icon {
-  color: var(--mb-tone-violet);
-  background-color: var(--mb-tone-violet-bg);
-}
-
-.stat-card--slate .stat-card__icon {
-  color: var(--mb-tone-slate);
-  background-color: var(--mb-tone-slate-bg);
-}
-
-.stat-card__label {
-  font-size: 13px;
-  color: var(--mb-text-secondary);
-}
-
-.stat-card__value {
-  font-size: 28px;
-  font-weight: 600;
-  line-height: 1.2;
-  color: var(--mb-text);
-  font-variant-numeric: tabular-nums;
-}
-
-.stat-card__unit {
-  margin-left: 4px;
-  font-size: 12px;
-  font-weight: 400;
-  color: var(--mb-text-muted);
-}
-
-.stat-card__trend {
-  font-size: 12px;
-  color: var(--mb-text-muted);
 }
 
 .dashboard__columns {
