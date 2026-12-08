@@ -6,6 +6,10 @@ const ReportReviewView = () => import('@/views/doctor/ReportReviewView.vue')
 const MdtRecordsView = () => import('@/views/doctor/MdtRecordsView.vue')
 const MdtView = () => import('@/views/doctor/MdtView.vue')
 const ProfileView = () => import('@/views/ProfileView.vue')
+const PatientHomeView = () => import('@/views/patient/PatientHomeView.vue')
+const PatientCasesView = () => import('@/views/patient/PatientCasesView.vue')
+const PatientReportsView = () => import('@/views/patient/PatientReportsView.vue')
+const PatientConsultationView = () => import('@/views/patient/PatientConsultationView.vue')
 const PlaceholderView = () => import('@/views/PlaceholderView.vue')
 const NotFoundView = () => import('@/views/NotFoundView.vue')
 
@@ -32,37 +36,37 @@ export const moduleRoutes = [
   {
     path: 'home',
     name: 'patient-home',
-    component: PlaceholderView,
+    component: PatientHomeView,
     meta: {
       title: '首页',
-      description: '患者端的健康概览、快捷入口与随访提醒将在这里呈现。',
+      description: '患者端健康概览、就诊动态与快捷服务入口。',
     },
   },
   {
     path: 'consultation',
     name: 'consultation',
-    component: PlaceholderView,
+    component: PatientConsultationView,
     meta: {
       title: 'AI 问诊',
-      description: '多轮对话式 AI 问诊，后续接入症状采集与多智能体问诊流程。',
+      description: '多智能体协作的辅助问诊，支持症状描述与专科意见整合。',
     },
   },
   {
     path: 'my-cases',
     name: 'my-cases',
-    component: PlaceholderView,
+    component: PatientCasesView,
     meta: {
       title: '我的病例',
-      description: '患者本人病例的列表、详情与随访记录。',
+      description: '查看就诊记录、诊断结果与随访安排。',
     },
   },
   {
     path: 'reports',
     name: 'reports',
-    component: PlaceholderView,
+    component: PatientReportsView,
     meta: {
       title: '检查报告',
-      description: '检验检查报告的列表展示与关键指标解读。',
+      description: '查看检验检查结果、AI 解读与医生审核意见。',
     },
   },
   {

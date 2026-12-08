@@ -136,13 +136,13 @@ describe('医生个人中心', () => {
     expect(document.documentElement.classList.contains('dark')).toBe(false)
   })
 
-  it('非医生角色在个人中心仍显示占位提示', async () => {
+  it('管理员角色在个人中心仍显示占位提示', async () => {
     const { wrapper, pinia } = mountView(ProfileView)
     await flushPromises()
 
     expect(wrapper.text()).toContain('王医生')
 
-    useRoleStore(pinia).setRole('patient')
+    useRoleStore(pinia).setRole('admin')
     await flushPromises()
 
     expect(wrapper.text()).toContain('模块建设中')
