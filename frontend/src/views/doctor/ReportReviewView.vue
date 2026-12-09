@@ -53,10 +53,10 @@ const stats = computed(() => {
   return [
     {
       key: 'total',
-      label: '报告总数',
+      label: '会诊报告总数',
       value: total,
       unit: '份',
-      trend: '全部演示报告',
+      trend: '全部会诊报告',
       icon: 'Document',
       tone: 'slate',
     },
@@ -65,7 +65,7 @@ const stats = computed(() => {
       label: '待审核',
       value: countOf('待审核'),
       unit: '份',
-      trend: '需要尽快处理',
+      trend: '待审核会诊报告',
       icon: 'Clock',
       tone: 'amber',
     },
@@ -141,7 +141,7 @@ function handleReview({ id, status, opinion }) {
 
 <template>
   <section class="reports mb-page">
-    <PageHeader title="报告审核" description="复核检查报告与 AI 分析意见，完成审核签发">
+    <PageHeader title="会诊报告" description="审核会诊报告、综合意见与后续建议，完成签发">
       <template #actions>
         <el-tag type="warning" effect="plain" round>演示数据</el-tag>
       </template>
@@ -165,7 +165,7 @@ function handleReview({ id, status, opinion }) {
         <el-input
           v-model="keyword"
           class="toolbar__search"
-          placeholder="搜索报告编号 / 名称 / 患者"
+          placeholder="搜索会诊报告编号 / 名称 / 患者"
           clearable
         >
           <template #prefix>
@@ -195,10 +195,10 @@ function handleReview({ id, status, opinion }) {
       <el-table
         :data="pagedReports"
         class="report-table"
-        empty-text="没有匹配的报告，试试调整搜索或筛选条件"
+        empty-text="没有匹配的会诊报告，试试调整搜索或筛选条件"
       >
-        <el-table-column prop="id" label="报告编号" min-width="130" />
-        <el-table-column prop="name" label="报告名称" min-width="180">
+        <el-table-column prop="id" label="报告编号" width="150" />
+        <el-table-column prop="name" label="报告名称" min-width="220">
           <template #default="{ row }">
             <span class="report-name">{{ row.name }}</span>
           </template>
@@ -206,8 +206,9 @@ function handleReview({ id, status, opinion }) {
         <el-table-column label="患者" min-width="100">
           <template #default="{ row }">{{ patientName(row.patientId) }}</template>
         </el-table-column>
-        <el-table-column prop="type" label="报告类型" width="110" />
-        <el-table-column prop="submittedAt" label="提交时间" min-width="150" />
+        <el-table-column prop="mdtId" label="会诊任务" min-width="150" />
+        <el-table-column prop="department" label="会诊科室" width="110" />
+        <el-table-column prop="submittedAt" label="生成时间" min-width="150" />
         <el-table-column label="优先级" width="90">
           <template #default="{ row }">
             <el-tag :type="priorityType[row.priority]" size="small" effect="plain">

@@ -41,7 +41,7 @@ const stats = [
   },
   {
     key: 'reports',
-    label: '待审核报告',
+    label: '待审核会诊报告',
     value: '8',
     unit: '份',
     trend: '今日新增 2 份',
@@ -69,7 +69,7 @@ const todos = [
   },
   {
     id: 2,
-    type: '报告审核',
+    type: '会诊报告审核',
     title: '胸部 CT 报告待复核（3 份）',
     time: '今天 16:00',
     level: 'warning',

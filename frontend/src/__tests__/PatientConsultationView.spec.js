@@ -1,20 +1,35 @@
-import { describe, expect, it, vi } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
-import ElementPlus from 'element-plus'
+import { createPinia, setActivePinia } from 'pinia'
+import ElementPlus, { ElMessageBox } from 'element-plus'
 import * as ElementPlusIconsVue from '@element-plus/icons-vue'
 
 import PatientConsultationView from '../views/patient/PatientConsultationView.vue'
+import router from '../router'
+import { useAuthStore } from '../stores/auth'
+import { GENERATED_REPORTS_KEY } from '../stores/reports'
 
 function mountView() {
+  const pinia = createPinia()
+  setActivePinia(pinia)
+  useAuthStore(pinia).login({ account: '13800002048', password: '123456' })
+
   return mount(PatientConsultationView, {
     global: {
-      plugins: [ElementPlus],
+      plugins: [pinia, router, ElementPlus],
       components: { ...ElementPlusIconsVue },
     },
   })
 }
 
+if (typeof window !== 'undefined') {
+  window.scrollTo = () => {}
+}
+
 describe('患者端 AI 智能问诊', () => {
+  beforeEach(() => {
+    window.localStorage.clear()
+  })
   it('展示欢迎引导、快捷症状与患者信息', async () => {
     const wrapper = mountView()
     await flushPromises()
@@ -97,5 +112,36 @@ describe('患者端 AI 智能问诊', () => {
 
     expect(wrapper.findAll('.msg')).toHaveLength(0)
     expect(wrapper.text()).toContain('AI 多智能体辅助问诊')
+  })
+
+  it('结束问诊后生成报告并跳转我的报告', async () => {
+    const wrapper = mountView()
+    await flushPromises()
+
+    await wrapper.find('.welcome__chips .quick-chip').trigger('click')
+    await vi.waitFor(
+      () => {
+        expect(wrapper.findAll('.msg--main_agent')).toHaveLength(2)
+      },
+      { timeout: 5000 },
+    )
+
+    const confirmSpy = vi.spyOn(ElMessageBox, 'confirm').mockResolvedValue('confirm')
+    await wrapper.find('.end-consult-btn').trigger('click')
+    await flushPromises()
+
+    expect(confirmSpy).toHaveBeenCalled()
+    await vi.waitFor(() => {
+      expect(router.currentRoute.value.path).toBe('/reports')
+    })
+
+    const generated = JSON.parse(window.localStorage.getItem(GENERATED_REPORTS_KEY))
+    expect(generated).toHaveLength(1)
+    expect(generated[0].name).toContain('AI 问诊报告')
+    expect(generated[0].type).toBe('问诊报告')
+    expect(generated[0].summary).toContain('初步建议')
+    expect(generated[0].aiAdvice.length).toBeGreaterThan(0)
+
+    confirmSpy.mockRestore()
   })
 })

@@ -3,17 +3,9 @@ import { describe, expect, it } from 'vitest'
 import router from '../router'
 import { ROLE_DEFINITIONS, roleMenus } from '../config/roleMenus'
 
-const doctorTitles = ['工作台', '患者管理', 'AI 辅助会诊', '报告审核', '会诊记录', '个人中心']
+const doctorTitles = ['工作台', '患者管理', 'AI 辅助会诊', '会诊报告', '会诊记录', '个人中心']
 const patientPaths = ['/home', '/consultation', '/my-cases', '/reports', '/profile']
-const adminPaths = [
-  '/admin',
-  '/users',
-  '/experts-admin',
-  '/organizations',
-  '/permissions',
-  '/audit-logs',
-  '/settings',
-]
+const adminPaths = ['/admin', '/users', '/experts-admin', '/permissions', '/audit-logs', '/settings']
 
 describe('roleMenus 配置', () => {
   it('每个菜单项都能匹配到真实路由', () => {
@@ -58,11 +50,19 @@ describe('roleMenus 配置', () => {
     expect(router.resolve('/experts').name).toBe('experts')
   })
 
-  it('患者端与管理员端菜单不受影响', () => {
+  it('患者端与管理员端菜单为规划项', () => {
     expect(roleMenus.patient).toHaveLength(5)
     expect(roleMenus.patient.map((item) => item.path)).toEqual(patientPaths)
 
-    expect(roleMenus.admin).toHaveLength(7)
+    expect(roleMenus.admin).toHaveLength(6)
     expect(roleMenus.admin.map((item) => item.path)).toEqual(adminPaths)
+    expect(roleMenus.admin.map((item) => item.title)).toEqual([
+      '管理工作台',
+      '用户管理',
+      '专家管理',
+      '角色与权限',
+      '审计日志',
+      '系统设置',
+    ])
   })
 })

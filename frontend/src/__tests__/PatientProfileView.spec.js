@@ -7,11 +7,15 @@ import * as ElementPlusIconsVue from '@element-plus/icons-vue'
 import PatientProfileView from '../views/patient/PatientProfileView.vue'
 import ProfileView from '../views/ProfileView.vue'
 import { THEME_STORAGE_KEY, useAppStore } from '../stores/app'
+import { useAuthStore } from '../stores/auth'
 import { useRoleStore } from '../stores/role'
 
-function mountView(component = PatientProfileView) {
+function mountView(component = PatientProfileView, loginPatient = true) {
   const pinia = createPinia()
   setActivePinia(pinia)
+  if (loginPatient) {
+    useAuthStore(pinia).login({ account: '13800002048', password: '123456' })
+  }
 
   const wrapper = mount(component, {
     global: {
@@ -165,17 +169,18 @@ describe('患者端个人中心', () => {
   })
 
   it('ProfileView 按角色分流患者与医生页面，管理员保持占位', async () => {
-    const { wrapper, pinia } = mountView(ProfileView)
+    const { wrapper, pinia } = mountView(ProfileView, false)
     await flushPromises()
 
     expect(wrapper.text()).toContain('王医生')
 
-    const roleStore = useRoleStore(pinia)
-    roleStore.setRole('patient')
+    useAuthStore(pinia).login({ account: '13800002048', password: '123456' })
     await flushPromises()
     expect(wrapper.text()).toContain('张明远')
 
-    roleStore.setRole('admin')
+    useAuthStore(pinia).login({ account: 'admin', password: 'Admin@123456' })
+    await flushPromises()
+    useRoleStore(pinia).setRole('admin')
     await flushPromises()
     expect(wrapper.text()).toContain('模块建设中')
   })

@@ -29,8 +29,8 @@ export const patientHomeOverview = {
     {
       id: 'V-02',
       date: '2026-12-06',
-      title: '报告提醒 · 胸部 CT 报告待查看',
-      department: '医学影像科',
+      title: '报告提醒 · 会诊报告待查看',
+      department: '多学科会诊中心',
       tag: '待查看',
       tagType: 'warning',
     },

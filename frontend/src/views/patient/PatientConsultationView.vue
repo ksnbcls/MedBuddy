@@ -1,19 +1,26 @@
 <script setup>
 import { computed, nextTick, onUnmounted, ref } from 'vue'
+import { useRouter } from 'vue-router'
+import { ElMessage, ElMessageBox } from 'element-plus'
 import { Cpu } from '@element-plus/icons-vue'
 import PageHeader from '@/components/common/PageHeader.vue'
-import { getPatientById } from '@/mock/doctor/patients'
 import {
   agentProfiles,
   buildConsultationReply,
   quickSymptoms,
 } from '@/mock/patient/consultation'
+import { useAuthStore } from '@/stores/auth'
+import { useReportsStore } from '@/stores/reports'
 
-const patient = getPatientById('P20260001')
+const authStore = useAuthStore()
+const reportsStore = useReportsStore()
+const router = useRouter()
+const patient = computed(() => authStore.currentPatientProfile)
 
 const messages = ref([])
 const draft = ref('')
 const isReplying = ref(false)
+const ended = ref(false)
 const messagesRef = ref(null)
 const timers = []
 let messageSeq = 0
@@ -33,13 +40,21 @@ const consultedAgents = computed(() => {
 })
 
 const consultStatus = computed(() => {
+  if (ended.value) return '已结束'
   if (isReplying.value) return '分析中'
   if (messages.value.length) return '进行中'
   return '待开始'
 })
 
 const statusType = computed(
-  () => ({ 待开始: 'info', 分析中: 'warning', 进行中: 'primary' })[consultStatus.value],
+  () =>
+    ({ 待开始: 'info', 分析中: 'warning', 进行中: 'primary', 已结束: 'success' })[
+      consultStatus.value
+    ],
+)
+
+const canEndConsultation = computed(
+  () => messages.value.length > 0 && !isReplying.value && !ended.value,
 )
 
 function nowTime() {
@@ -122,15 +137,52 @@ function scheduleReply(script) {
 
 function sendMessage(text) {
   const content = (text ?? draft.value).trim()
-  if (!content || isReplying.value) return
+  if (!content || isReplying.value || ended.value) return
 
   draft.value = ''
-  pushMessage({ type: 'patient', name: patient.name, content })
+  pushMessage({ type: 'patient', name: patient.value?.name ?? '患者', content })
   scheduleReply(buildConsultationReply(content))
 }
 
 function useQuick(question) {
   sendMessage(question.text)
+}
+
+async function endConsultation() {
+  if (!canEndConsultation.value) return
+
+  try {
+    await ElMessageBox.confirm(
+      '结束后将根据本次问诊内容生成 AI 问诊报告，本对话将不再继续。确定结束问诊吗？',
+      '结束问诊',
+      {
+        confirmButtonText: '结束并生成报告',
+        cancelButtonText: '继续问诊',
+        type: 'warning',
+      },
+    )
+  } catch {
+    return
+  }
+
+  const finalSummary = [...messages.value]
+    .reverse()
+    .find((item) => item.type === 'main_agent' && item.content.includes('阶段性小结'))
+  const advice = messages.value
+    .filter((item) => item.type === 'specialist_agent')
+    .map((item) => item.content)
+    .slice(0, 3)
+
+  reportsStore.addConsultationReport({
+    patientId: authStore.user?.patientId,
+    topic: activeTopic.value,
+    summary: finalSummary?.content.replace(/^阶段性小结：/, '') ?? '',
+    advice,
+  })
+
+  ended.value = true
+  ElMessage.success('问诊已结束，AI 问诊报告已生成')
+  await router.push('/reports')
 }
 
 onUnmounted(() => {
@@ -153,7 +205,20 @@ onUnmounted(() => {
             <h2 class="chat-title">问诊对话</h2>
             <p class="chat-subtitle">AI 多智能体协作 · 仅提供辅助参考</p>
           </div>
-          <el-tag :type="statusType" effect="plain" round>{{ consultStatus }}</el-tag>
+          <div class="chat-head__actions">
+            <el-tag :type="statusType" effect="plain" round>{{ consultStatus }}</el-tag>
+            <el-button
+              v-if="messages.length && !ended"
+              class="end-consult-btn"
+              size="small"
+              type="primary"
+              plain
+              :disabled="!canEndConsultation"
+              @click="endConsultation"
+            >
+              结束问诊
+            </el-button>
+          </div>
         </header>
 
         <div ref="messagesRef" class="chat-body">
@@ -316,7 +381,7 @@ onUnmounted(() => {
           </header>
           <div class="health-block">
             <h3>过敏史</h3>
-            <div class="tag-row">
+            <div v-if="patient?.allergies?.length" class="tag-row">
               <el-tag
                 v-for="item in patient.allergies"
                 :key="item"
@@ -328,10 +393,11 @@ onUnmounted(() => {
                 {{ item }}
               </el-tag>
             </div>
+            <p v-else class="side-note">暂无记录</p>
           </div>
           <div class="health-block">
             <h3>慢性疾病</h3>
-            <div class="tag-row">
+            <div v-if="patient?.chronicDiseases?.length" class="tag-row">
               <el-tag
                 v-for="item in patient.chronicDiseases"
                 :key="item"
@@ -342,6 +408,7 @@ onUnmounted(() => {
                 {{ item }}
               </el-tag>
             </div>
+            <p v-else class="side-note">暂无记录</p>
           </div>
         </section>
 
@@ -433,6 +500,13 @@ onUnmounted(() => {
   margin: 3px 0 0;
   font-size: 11px;
   color: var(--mb-text-muted);
+}
+
+.chat-head__actions {
+  display: flex;
+  flex: none;
+  gap: 8px;
+  align-items: center;
 }
 
 .chat-body {

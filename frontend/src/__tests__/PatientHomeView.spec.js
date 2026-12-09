@@ -1,10 +1,12 @@
 import { describe, expect, it } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
+import { createPinia, setActivePinia } from 'pinia'
 import ElementPlus from 'element-plus'
 import * as ElementPlusIconsVue from '@element-plus/icons-vue'
 
 import PatientHomeView from '../views/patient/PatientHomeView.vue'
 import router from '../router'
+import { useAuthStore } from '../stores/auth'
 
 // jsdom 未实现 scrollTo，路由的 scrollBehavior 会触发该调用
 if (typeof window !== 'undefined') {
@@ -12,9 +14,13 @@ if (typeof window !== 'undefined') {
 }
 
 function mountView() {
+  const pinia = createPinia()
+  setActivePinia(pinia)
+  useAuthStore(pinia).login({ account: '13800002048', password: '123456' })
+
   return mount(PatientHomeView, {
     global: {
-      plugins: [router, ElementPlus],
+      plugins: [pinia, router, ElementPlus],
       components: { ...ElementPlusIconsVue },
     },
   })
@@ -74,7 +80,7 @@ describe('患者端首页', () => {
     const items = wrapper.findAll('.el-timeline-item')
     expect(items).toHaveLength(3)
     expect(wrapper.text()).toContain('复诊提醒 · 血压与血脂复查')
-    expect(wrapper.text()).toContain('报告提醒 · 胸部 CT 报告待查看')
+    expect(wrapper.text()).toContain('报告提醒 · 会诊报告待查看')
     expect(wrapper.text()).toContain('门诊就诊 · 胸闷待查')
     expect(wrapper.text()).toContain('2026-12-15')
     expect(wrapper.text()).toContain('查看全部')

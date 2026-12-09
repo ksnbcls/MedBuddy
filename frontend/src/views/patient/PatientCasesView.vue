@@ -8,8 +8,12 @@ import CaseDetailDrawer from '@/components/patient/CaseDetailDrawer.vue'
 import {
   caseStatusOptions,
   caseTypeOptions,
-  patientCases,
 } from '@/mock/patient/cases'
+import { getPatientCaseList } from '@/mock/patient/patientData'
+import { useAuthStore } from '@/stores/auth'
+
+const authStore = useAuthStore()
+const cases = computed(() => getPatientCaseList(authStore.user?.patientId))
 
 const keyword = ref('')
 const statusFilter = ref('')
@@ -20,7 +24,7 @@ const activeCaseId = ref('')
 const filteredCases = computed(() => {
   const kw = keyword.value.trim().toLowerCase()
 
-  return patientCases.filter((item) => {
+  return cases.value.filter((item) => {
     const matchesKeyword =
       !kw ||
       item.diagnosis.toLowerCase().includes(kw) ||
@@ -34,12 +38,12 @@ const filteredCases = computed(() => {
 })
 
 const activeCase = computed(
-  () => patientCases.find((item) => item.id === activeCaseId.value) ?? null,
+  () => cases.value.find((item) => item.id === activeCaseId.value) ?? null,
 )
 
 const stats = computed(() => {
-  const total = patientCases.length
-  const countOf = (status) => patientCases.filter((item) => item.status === status).length
+  const total = cases.value.length
+  const countOf = (status) => cases.value.filter((item) => item.status === status).length
 
   return [
     {
@@ -47,7 +51,7 @@ const stats = computed(() => {
       label: '病例总数',
       value: total,
       unit: '份',
-      trend: '2026 年就诊记录',
+      trend: total ? '2026 年就诊记录' : '暂无就诊记录',
       icon: 'FolderOpened',
       tone: 'slate',
     },
@@ -56,7 +60,7 @@ const stats = computed(() => {
       label: '待复诊',
       value: countOf('待复诊'),
       unit: '项',
-      trend: '最近复诊 2026-12-15',
+      trend: countOf('待复诊') ? '最近复诊 2026-12-15' : '暂无复诊安排',
       icon: 'AlarmClock',
       tone: 'amber',
     },
@@ -197,7 +201,14 @@ function resetFilters() {
         </li>
       </ul>
 
-      <p v-else class="case-empty">没有匹配的病例，试试调整搜索或筛选条件。</p>
+      <div v-else class="case-empty">
+        <template v-if="!cases.length">
+          <p class="case-empty__title">暂无病例记录</p>
+          <p class="case-empty__desc">完成首次问诊后，诊断与随访信息会显示在这里。</p>
+          <RouterLink class="case-empty__link" to="/consultation">前往 AI 问诊</RouterLink>
+        </template>
+        <p v-else class="case-empty__desc">没有匹配的病例，试试调整搜索或筛选条件。</p>
+      </div>
     </section>
 
     <CaseDetailDrawer v-model="drawerVisible" :record="activeCase" />
@@ -345,6 +356,26 @@ function resetFilters() {
   font-size: 13px;
   color: var(--mb-text-muted);
   text-align: center;
+}
+
+.case-empty__title {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 500;
+  color: var(--mb-text-secondary);
+}
+
+.case-empty__desc {
+  margin: 6px 0 0;
+  font-size: 12px;
+  color: var(--mb-text-muted);
+}
+
+.case-empty__link {
+  display: inline-block;
+  margin-top: 10px;
+  font-size: 12px;
+  color: var(--mb-accent);
 }
 
 @media (max-width: 1320px) {

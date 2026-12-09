@@ -5,25 +5,29 @@ import { CircleCheck, Document, Location, Moon, Phone, Sunny } from '@element-pl
 import PageHeader from '@/components/common/PageHeader.vue'
 import PatientProfileEditDialog from '@/components/patient/PatientProfileEditDialog.vue'
 import EmergencyContactEditDialog from '@/components/patient/EmergencyContactEditDialog.vue'
-import { maskPhone, patientProfile } from '@/mock/patient/profile'
+import { maskPhone } from '@/mock/patient/profile'
 import { useAppStore } from '@/stores/app'
+import { useAuthStore } from '@/stores/auth'
 
 const appStore = useAppStore()
+const authStore = useAuthStore()
 
-const profile = reactive({
-  ...patientProfile,
-  allergies: [...patientProfile.allergies],
-  chronicDiseases: [...patientProfile.chronicDiseases],
-  medicalHistory: [...patientProfile.medicalHistory],
-  surgeries: [...patientProfile.surgeries],
-  emergencyContact: { ...patientProfile.emergencyContact },
-  preferences: { ...patientProfile.preferences },
-  privacy: { ...patientProfile.privacy },
-})
+const profile = computed(() => authStore.currentPatientProfile)
 
-const maskedPhone = computed(() => maskPhone(profile.phone))
-const maskedContactPhone = computed(() => maskPhone(profile.emergencyContact.phone))
+const maskedPhone = computed(() =>
+  profile.value?.phone ? maskPhone(profile.value.phone) : '未填写',
+)
+const maskedContactPhone = computed(() =>
+  profile.value?.emergencyContact?.phone
+    ? maskPhone(profile.value.emergencyContact.phone)
+    : '未设置',
+)
 const theme = computed(() => appStore.theme)
+const healthLabel = computed(() => {
+  const hasHealthInfo =
+    profile.value?.allergies?.length || profile.value?.chronicDiseases?.length
+  return hasHealthInfo ? '需关注' : '待完善'
+})
 
 const editVisible = ref(false)
 const contactVisible = ref(false)
@@ -33,12 +37,12 @@ function selectTheme(value) {
 }
 
 function handleProfileSave(data) {
-  Object.assign(profile, data)
+  authStore.updatePatientProfile(data)
   ElMessage.success('个人资料已保存（本地演示）')
 }
 
 function handleContactSave(data) {
-  Object.assign(profile.emergencyContact, data)
+  authStore.updatePatientProfile({ emergencyContact: { ...data } })
   ElMessage.success('紧急联系人已保存（本地演示）')
 }
 
@@ -75,7 +79,7 @@ function submitPassword() {
 </script>
 
 <template>
-  <section class="patient-profile mb-page">
+  <section v-if="profile" class="patient-profile mb-page">
     <PageHeader title="个人中心" description="查看并维护个人资料、健康档案与账户设置">
       <template #actions>
         <el-tag type="warning" effect="plain" round>演示数据</el-tag>
@@ -88,10 +92,11 @@ function submitPassword() {
         <div class="hero-main">
           <div class="hero-name-row">
             <h1 class="hero-name">{{ profile.name }}</h1>
-            <span class="health-pill">需关注</span>
+            <span class="health-pill">{{ healthLabel }}</span>
           </div>
           <p class="hero-role">
-            患者编号 {{ profile.id }} · {{ profile.gender }} · {{ profile.age }} 岁
+            患者编号 {{ profile.id }} · {{ profile.gender }}
+            <template v-if="profile.age"> · {{ profile.age }} 岁</template>
           </p>
           <div class="hero-contact">
             <span class="hero-contact__item">
@@ -124,7 +129,7 @@ function submitPassword() {
       <div class="health-grid">
         <div class="health-block">
           <h3>过敏史</h3>
-          <div class="tag-row">
+          <div v-if="profile.allergies.length" class="tag-row">
             <el-tag
               v-for="item in profile.allergies"
               :key="item"
@@ -136,11 +141,12 @@ function submitPassword() {
               {{ item }}
             </el-tag>
           </div>
+          <p v-else class="empty-hint">暂无记录</p>
         </div>
 
         <div class="health-block">
           <h3>慢性病史</h3>
-          <div class="tag-row">
+          <div v-if="profile.chronicDiseases.length" class="tag-row">
             <el-tag
               v-for="item in profile.chronicDiseases"
               :key="item"
@@ -151,6 +157,7 @@ function submitPassword() {
               {{ item }}
             </el-tag>
           </div>
+          <p v-else class="empty-hint">暂无记录</p>
         </div>
       </div>
 
@@ -176,16 +183,18 @@ function submitPassword() {
       <div class="health-grid">
         <div class="health-block">
           <h3>既往病史</h3>
-          <ul class="history-list">
+          <ul v-if="profile.medicalHistory.length" class="history-list">
             <li v-for="item in profile.medicalHistory" :key="item">{{ item }}</li>
           </ul>
+          <p v-else class="empty-hint">暂无记录</p>
         </div>
 
         <div class="health-block">
           <h3>手术史</h3>
-          <ul class="history-list">
+          <ul v-if="profile.surgeries.length" class="history-list">
             <li v-for="item in profile.surgeries" :key="item">{{ item }}</li>
           </ul>
+          <p v-else class="empty-hint">暂无记录</p>
         </div>
       </div>
     </section>
@@ -201,11 +210,11 @@ function submitPassword() {
       <div class="contact-grid">
         <div class="contact-item">
           <span>联系人姓名</span>
-          <strong>{{ profile.emergencyContact.name }}</strong>
+          <strong>{{ profile.emergencyContact.name || '未设置' }}</strong>
         </div>
         <div class="contact-item">
           <span>与本人关系</span>
-          <strong>{{ profile.emergencyContact.relation }}</strong>
+          <strong>{{ profile.emergencyContact.relation || '未设置' }}</strong>
         </div>
         <div class="contact-item">
           <span>联系电话</span>
@@ -520,6 +529,12 @@ function submitPassword() {
   line-height: 1.7;
   color: var(--mb-text-secondary);
   list-style: disc;
+}
+
+.empty-hint {
+  margin: 0;
+  font-size: 12px;
+  color: var(--mb-text-muted);
 }
 
 .contact-grid {

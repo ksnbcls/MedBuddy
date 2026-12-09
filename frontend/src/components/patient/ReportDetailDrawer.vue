@@ -1,6 +1,6 @@
 <script setup>
 import { computed } from 'vue'
-import { Cpu, UserFilled } from '@element-plus/icons-vue'
+import { UserFilled } from '@element-plus/icons-vue'
 import StatusTag from '@/components/common/StatusTag.vue'
 
 const props = defineProps({
@@ -20,12 +20,6 @@ const visible = computed({
   get: () => props.modelValue,
   set: (value) => emit('update:modelValue', value),
 })
-
-const indicatorType = { 正常: 'success', 偏高: 'danger', 偏低: 'warning', 异常: 'danger' }
-
-function rowClassName({ row }) {
-  return row.status === '正常' ? '' : 'indicator-row--abnormal'
-}
 </script>
 
 <template>
@@ -35,7 +29,7 @@ function rowClassName({ row }) {
         <div class="drawer-head__main">
           <h2 class="drawer-head__title">{{ report.name }}</h2>
           <span class="drawer-head__meta">
-            {{ report.examDate }} · {{ report.type }} · {{ report.department }}
+            {{ report.date }} · {{ report.type }} · {{ report.source }}
           </span>
         </div>
         <StatusTag :status="report.status" />
@@ -44,72 +38,64 @@ function rowClassName({ row }) {
 
     <div v-if="report" class="drawer-body">
       <section class="report-section">
-        <h3>基本检查信息</h3>
+        <h3>基本报告信息</h3>
         <div class="info-grid">
           <div class="info-item">
-            <span>检查日期</span>
-            <strong>{{ report.examDate }}</strong>
-          </div>
-          <div class="info-item">
-            <span>检查类型</span>
+            <span>报告类型</span>
             <strong>{{ report.type }}</strong>
           </div>
           <div class="info-item">
-            <span>所属科室</span>
-            <strong>{{ report.department }}</strong>
+            <span>报告日期</span>
+            <strong>{{ report.date }}</strong>
           </div>
           <div class="info-item">
-            <span>检查机构</span>
-            <strong>{{ report.examOrg }}</strong>
-          </div>
-          <div class="info-item">
-            <span>报告编号</span>
-            <strong>{{ report.reportNo }}</strong>
+            <span>报告来源</span>
+            <strong>{{ report.source }}</strong>
           </div>
           <div class="info-item">
             <span>报告状态</span>
             <StatusTag :status="report.status" />
           </div>
-        </div>
-      </section>
-
-      <section class="report-section">
-        <h3>检查指标</h3>
-        <el-table :data="report.indicators" size="small" :row-class-name="rowClassName">
-          <el-table-column prop="name" label="指标名称" min-width="150" />
-          <el-table-column prop="value" label="结果" min-width="130" />
-          <el-table-column prop="reference" label="参考范围" min-width="150" />
-          <el-table-column label="状态" width="90">
-            <template #default="{ row }">
-              <el-tag :type="indicatorType[row.status]" size="small" effect="plain" round>
-                {{ row.status }}
-              </el-tag>
-            </template>
-          </el-table-column>
-        </el-table>
-        <p class="section-note">标注异常的项目建议结合临床情况，由医生进一步判断。</p>
-      </section>
-
-      <section class="report-section">
-        <h3>AI 辅助解读</h3>
-        <div class="ai-block">
-          <div class="block-head">
-            <span class="block-icon block-icon--ai"><el-icon><Cpu /></el-icon></span>
-            <span class="block-title">AI 辅助解读</span>
-            <el-tag size="small" effect="plain" round>仅供参考</el-tag>
+          <div v-if="report.doctor" class="info-item">
+            <span>审核医生</span>
+            <strong>{{ report.doctor }}</strong>
           </div>
-          <p class="block-text">{{ report.aiSummary }}</p>
-          <p class="block-note">AI 解读由演示数据生成，不作为诊断依据。</p>
+          <div v-if="report.reviewedAt" class="info-item">
+            <span>审核时间</span>
+            <strong>{{ report.reviewedAt }}</strong>
+          </div>
         </div>
       </section>
 
       <section class="report-section">
+        <h3>报告摘要</h3>
+        <p class="report-text">{{ report.summary }}</p>
+      </section>
+
+      <section v-if="report.participants?.length" class="report-section">
+        <h3>参与会诊专家</h3>
+        <div class="tag-row">
+          <el-tag v-for="item in report.participants" :key="item" size="small" effect="plain" round>
+            {{ item }}
+          </el-tag>
+        </div>
+      </section>
+
+      <section class="report-section">
+        <h3>AI 辅助建议</h3>
+        <ul class="advice-list">
+          <li v-for="item in report.aiAdvice" :key="item">{{ item }}</li>
+        </ul>
+        <p class="section-note">AI 内容仅作辅助参考，不替代医生诊断。</p>
+      </section>
+
+      <section v-if="report.doctorOpinion" class="report-section">
         <h3>医生审核意见</h3>
         <div class="doctor-block">
           <div class="block-head">
             <span class="block-icon"><el-icon><UserFilled /></el-icon></span>
-            <span class="block-title">{{ report.doctor }}</span>
-            <span class="block-meta">审核于 {{ report.reviewedAt }}</span>
+            <span class="block-title">{{ report.doctor || '接诊医生' }}</span>
+            <span v-if="report.reviewedAt" class="block-meta">审核于 {{ report.reviewedAt }}</span>
           </div>
           <p class="block-text">{{ report.doctorOpinion }}</p>
         </div>
@@ -191,36 +177,43 @@ function rowClassName({ row }) {
   color: var(--mb-text);
 }
 
-.drawer-body :deep(.el-table) {
-  background-color: transparent;
+.report-text {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.8;
+  color: var(--mb-text-secondary);
 }
 
-.drawer-body :deep(.el-table__body .indicator-row--abnormal td.el-table__cell) {
-  background-color: var(--el-color-danger-light-9);
+.tag-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.advice-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 0;
+  padding-left: 18px;
+  font-size: 13px;
+  line-height: 1.8;
+  color: var(--mb-text-secondary);
+  list-style: disc;
 }
 
 .section-note {
   margin: 8px 0 0;
   font-size: 11px;
-  line-height: 1.6;
   color: var(--mb-text-muted);
 }
 
-.ai-block,
 .doctor-block {
   padding: 14px 16px;
-  border-radius: var(--mb-radius-control);
-}
-
-.ai-block {
-  background-color: var(--mb-accent-soft);
-  border-left: 3px solid var(--mb-accent);
-}
-
-.doctor-block {
   background-color: var(--mb-surface-muted);
   border: 1px solid var(--mb-border);
   border-left: 3px solid var(--mb-border-strong);
+  border-radius: var(--mb-radius-control);
 }
 
 .block-head {
@@ -244,10 +237,6 @@ function rowClassName({ row }) {
   border-radius: 7px;
 }
 
-.block-icon--ai {
-  color: var(--mb-accent);
-}
-
 .block-title {
   font-size: 13px;
   font-weight: 600;
@@ -265,24 +254,6 @@ function rowClassName({ row }) {
   font-size: 13px;
   line-height: 1.8;
   color: var(--mb-text-secondary);
-}
-
-.block-note {
-  margin: 8px 0 0;
-  font-size: 11px;
-  color: var(--mb-text-muted);
-}
-
-.advice-list {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  margin: 0;
-  padding-left: 18px;
-  font-size: 13px;
-  line-height: 1.8;
-  color: var(--mb-text-secondary);
-  list-style: disc;
 }
 
 .drawer-note {

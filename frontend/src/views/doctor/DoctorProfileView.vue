@@ -172,7 +172,7 @@ function handleSave(data) {
             <div class="pref-row">
               <div class="pref-copy">
                 <p class="pref-title">消息通知</p>
-                <p class="pref-desc">会诊邀请、报告审核等站内提醒</p>
+                <p class="pref-desc">会诊邀请、会诊报告审核等站内提醒</p>
               </div>
               <el-switch v-model="preferences.messageNotify" />
             </div>

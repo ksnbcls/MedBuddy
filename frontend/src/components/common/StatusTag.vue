@@ -25,6 +25,11 @@ const STATUS_TYPE_MAP = {
   已确认: 'success',
   已通过: 'success',
   已驳回: 'danger',
+  启用: 'success',
+  禁用: 'danger',
+  已入驻: 'success',
+  停用: 'info',
+  异常: 'danger',
 }
 
 const props = defineProps({

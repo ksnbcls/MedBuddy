@@ -2,10 +2,12 @@
 import { computed } from 'vue'
 import PageHeader from '@/components/common/PageHeader.vue'
 import StatCard from '@/components/common/StatCard.vue'
-import { getPatientById } from '@/mock/doctor/patients'
-import { patientHomeOverview as overview } from '@/mock/patient/overview'
+import { getPatientHomeData } from '@/mock/patient/patientData'
+import { useAuthStore } from '@/stores/auth'
 
-const patient = getPatientById(overview.patientId)
+const authStore = useAuthStore()
+const patient = computed(() => authStore.currentPatientProfile)
+const home = computed(() => getPatientHomeData(patient.value?.id))
 
 const greeting = computed(() => {
   const hour = new Date().getHours()
@@ -27,36 +29,40 @@ const stats = computed(() => [
   {
     key: 'lastVisit',
     label: '最近就诊',
-    value: patient.lastVisit.slice(5, 10),
+    value: home.value?.lastVisit ? home.value.lastVisit.slice(5, 10) : '—',
     unit: '',
-    trend: `${patient.lastVisit.slice(0, 10)} · 心血管内科`,
+    trend: home.value?.lastVisit
+      ? `${home.value.lastVisit.slice(0, 10)} · 心血管内科`
+      : '暂无就诊记录',
     icon: 'Calendar',
     tone: 'teal',
   },
   {
     key: 'followUp',
     label: '待复诊',
-    value: 1,
+    value: home.value ? 1 : 0,
     unit: '项',
-    trend: `${overview.followUp.date} · ${overview.followUp.department}`,
+    trend: home.value
+      ? `${home.value.followUp.date} · ${home.value.followUp.department}`
+      : '暂无复诊安排',
     icon: 'AlarmClock',
     tone: 'amber',
   },
   {
     key: 'reports',
     label: '未读报告',
-    value: overview.unreadReports,
+    value: home.value?.unreadReports ?? 0,
     unit: '份',
-    trend: '检查报告待查看',
+    trend: home.value ? '报告待查看' : '暂无未读报告',
     icon: 'Document',
     tone: 'violet',
   },
   {
     key: 'medication',
     label: '用药提醒',
-    value: overview.medicationTimesPerDay,
+    value: home.value?.medicationTimesPerDay ?? 0,
     unit: '次',
-    trend: '今日建议服药次数',
+    trend: home.value ? '今日建议服药次数' : '暂无用药提醒',
     icon: 'Bell',
     tone: 'slate',
   },
@@ -77,8 +83,8 @@ const quickActions = [
   },
   {
     path: '/reports',
-    title: '检查报告',
-    desc: '查看检验检查结果与解读',
+    title: '我的报告',
+    desc: '查看问诊报告与会诊报告',
     icon: 'Document',
   },
 ]
@@ -95,22 +101,27 @@ const quickActions = [
     <section class="welcome mb-panel">
       <div class="welcome__main">
         <div class="welcome__badges">
-          <span class="health-pill">{{ overview.healthStatus.label }}</span>
-          <span class="welcome__note">{{ overview.healthStatus.note }}</span>
+          <span class="health-pill">{{ home?.healthStatus?.label ?? '待完善' }}</span>
+          <span class="welcome__note">
+            {{ home?.healthStatus?.note ?? '完善健康档案后可获得更精准的健康建议' }}
+          </span>
         </div>
-        <h1 class="welcome__title">{{ greeting }}，{{ patient.name }}</h1>
+        <h1 class="welcome__title">{{ greeting }}，{{ patient?.name }}</h1>
         <p class="welcome__date">{{ today }}</p>
-        <p class="welcome__tip">{{ overview.healthTip }}</p>
+        <p class="welcome__tip">
+          {{ home?.healthTip ?? '您还没有就诊记录，可以先通过 AI 问诊描述症状，或完善个人健康档案。' }}
+        </p>
       </div>
 
       <div class="welcome__side">
         <div class="welcome__metric">
           <span>最近就诊</span>
-          <strong>{{ patient.lastVisit }}</strong>
+          <strong>{{ home?.lastVisit ?? '暂无就诊记录' }}</strong>
         </div>
         <div class="welcome__metric">
           <span>下次复诊</span>
-          <strong>{{ overview.followUp.date }} · {{ overview.followUp.department }}</strong>
+          <strong v-if="home">{{ home.followUp.date }} · {{ home.followUp.department }}</strong>
+          <strong v-else>暂无复诊安排</strong>
         </div>
       </div>
     </section>
@@ -155,7 +166,7 @@ const quickActions = [
 
         <div class="health-block">
           <h3>慢性疾病</h3>
-          <div class="tag-row">
+          <div v-if="patient?.chronicDiseases?.length" class="tag-row">
             <el-tag
               v-for="item in patient.chronicDiseases"
               :key="item"
@@ -166,11 +177,12 @@ const quickActions = [
               {{ item }}
             </el-tag>
           </div>
+          <p v-else class="empty-hint">暂无记录</p>
         </div>
 
         <div class="health-block">
           <h3>过敏史</h3>
-          <div class="tag-row">
+          <div v-if="patient?.allergies?.length" class="tag-row">
             <el-tag
               v-for="item in patient.allergies"
               :key="item"
@@ -182,28 +194,30 @@ const quickActions = [
               {{ item }}
             </el-tag>
           </div>
+          <p v-else class="empty-hint">暂无记录</p>
         </div>
 
         <div class="health-metrics">
           <div class="health-metric">
             <span>身高</span>
-            <strong>{{ patient.height }}</strong>
+            <strong>{{ patient?.height || '未填写' }}</strong>
           </div>
           <div class="health-metric">
             <span>体重</span>
-            <strong>{{ patient.weight }}</strong>
+            <strong>{{ patient?.weight || '未填写' }}</strong>
           </div>
           <div class="health-metric">
             <span>血型</span>
-            <strong>{{ patient.bloodType }}</strong>
+            <strong>{{ patient?.bloodType || '未填写' }}</strong>
           </div>
         </div>
 
         <div class="health-block health-block--history">
           <h3>既往病史</h3>
-          <ul class="history-list">
+          <ul v-if="patient?.medicalHistory?.length" class="history-list">
             <li v-for="item in patient.medicalHistory" :key="item">{{ item }}</li>
           </ul>
+          <p v-else class="empty-hint">暂无记录</p>
         </div>
       </section>
 
@@ -216,9 +230,9 @@ const quickActions = [
           </RouterLink>
         </header>
 
-        <el-timeline class="visit-timeline">
+        <el-timeline v-if="home?.visits?.length" class="visit-timeline">
           <el-timeline-item
-            v-for="item in overview.visits"
+            v-for="item in home.visits"
             :key="item.id"
             :timestamp="item.date"
             placement="top"
@@ -235,6 +249,12 @@ const quickActions = [
             </div>
           </el-timeline-item>
         </el-timeline>
+
+        <div v-else class="empty-state">
+          <p class="empty-state__title">暂无就诊记录</p>
+          <p class="empty-state__desc">完成首次 AI 问诊后，就诊动态会显示在这里。</p>
+          <RouterLink class="empty-state__link" to="/consultation">前往 AI 问诊</RouterLink>
+        </div>
       </section>
     </div>
   </section>
@@ -516,6 +536,37 @@ const quickActions = [
   margin: 4px 0 0;
   font-size: 12px;
   color: var(--mb-text-muted);
+}
+
+.empty-hint {
+  margin: 0;
+  font-size: 12px;
+  color: var(--mb-text-muted);
+}
+
+.empty-state {
+  padding: 24px 0 12px;
+  text-align: center;
+}
+
+.empty-state__title {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--mb-text-secondary);
+}
+
+.empty-state__desc {
+  margin: 6px 0 0;
+  font-size: 12px;
+  color: var(--mb-text-muted);
+}
+
+.empty-state__link {
+  display: inline-block;
+  margin-top: 10px;
+  font-size: 12px;
+  color: var(--mb-accent);
 }
 
 @media (max-width: 1320px) {

@@ -4,19 +4,24 @@ import { useRouter } from 'vue-router'
 import { ArrowDown, Expand, Fold, Moon, Sunny } from '@element-plus/icons-vue'
 import AppBreadcrumb from './AppBreadcrumb.vue'
 import { useAppStore } from '@/stores/app'
-import { useRoleStore } from '@/stores/role'
+import { useAuthStore } from '@/stores/auth'
 
 const appStore = useAppStore()
-const roleStore = useRoleStore()
+const authStore = useAuthStore()
 const router = useRouter()
 
 const isDark = computed(() => appStore.theme === 'dark')
-const avatarText = computed(() => roleStore.currentRole.shortLabel.slice(0, 1))
+const avatarText = computed(() => authStore.user?.name?.slice(0, 1) ?? '医')
 
-function handleRoleChange(roleKey) {
-  if (roleKey === roleStore.role) return
-  roleStore.setRole(roleKey)
-  router.push(roleStore.homePath)
+async function handleUserCommand(command) {
+  if (command === 'profile') {
+    await router.push('/profile')
+    return
+  }
+  if (command === 'logout') {
+    authStore.logout()
+    await router.push('/login')
+  }
 }
 </script>
 
@@ -66,28 +71,25 @@ function handleRoleChange(roleKey) {
         </el-button>
       </el-tooltip>
 
-      <el-dropdown trigger="click" @command="handleRoleChange">
-        <button class="role-switch" type="button">
-          <el-icon class="role-switch__icon">
-            <component :is="roleStore.currentRole.icon" />
-          </el-icon>
-          <span class="role-switch__label">{{ roleStore.currentRole.shortLabel }}</span>
-          <el-icon class="role-switch__arrow"><ArrowDown /></el-icon>
+      <el-dropdown trigger="click" @command="handleUserCommand">
+        <button class="user-menu" type="button">
+          <el-avatar class="header__avatar" :size="30">{{ avatarText }}</el-avatar>
+          <span class="user-menu__meta">
+            <strong class="user-menu__name">{{ authStore.user?.name }}</strong>
+            <small class="user-menu__role">{{ authStore.roleLabel }}</small>
+          </span>
+          <el-icon class="user-menu__arrow"><ArrowDown /></el-icon>
         </button>
 
         <template #dropdown>
           <el-dropdown-menu>
-            <el-dropdown-item v-for="item in roleStore.roleOptions" :key="item.key" :command="item.key">
-              <span class="role-option">
-                <span>{{ item.label }}</span>
-                <span v-if="item.key === roleStore.role" class="role-option__current">当前</span>
-              </span>
+            <el-dropdown-item command="profile" :disabled="authStore.role === 'admin'">
+              个人中心
             </el-dropdown-item>
+            <el-dropdown-item command="logout" divided>退出登录</el-dropdown-item>
           </el-dropdown-menu>
         </template>
       </el-dropdown>
-
-      <el-avatar class="header__avatar" :size="32">{{ avatarText }}</el-avatar>
     </div>
   </div>
 </template>
@@ -133,11 +135,11 @@ function handleRoleChange(roleKey) {
   border-color: var(--mb-border-strong);
 }
 
-.role-switch {
+.user-menu {
   display: flex;
-  gap: 6px;
+  gap: 8px;
   align-items: center;
-  padding: 5px 10px;
+  padding: 4px 8px;
   color: var(--mb-text);
   background-color: var(--mb-surface-muted);
   border: 1px solid var(--mb-border);
@@ -147,45 +149,54 @@ function handleRoleChange(roleKey) {
     background-color 0.16s ease;
 }
 
-.role-switch:hover {
+.user-menu:hover {
   border-color: var(--mb-accent);
 }
 
-.role-switch__icon {
-  color: var(--mb-accent);
+.user-menu__meta {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  align-items: flex-start;
+  min-width: 0;
 }
 
-.role-switch__label {
-  font-size: 13px;
+.user-menu__name {
+  max-width: 96px;
+  overflow: hidden;
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1.3;
+  text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-.role-switch__arrow {
+.user-menu__role {
+  font-size: 10px;
+  line-height: 1.2;
+  color: var(--mb-text-muted);
+}
+
+.user-menu__arrow {
   font-size: 12px;
   color: var(--mb-text-muted);
 }
 
-.role-option {
-  display: flex;
-  gap: 16px;
-  align-items: center;
-  justify-content: space-between;
-  min-width: 132px;
-}
-
-.role-option__current {
-  font-size: 12px;
-  color: var(--mb-accent);
-}
-
 .header__avatar {
+  flex: none;
   color: var(--mb-accent-contrast);
   background-color: var(--mb-accent);
-  font-size: 13px;
+  font-size: 12px;
 }
 
 @media (max-width: 1180px) {
   .header__demo {
+    display: none;
+  }
+}
+
+@media (max-width: 720px) {
+  .user-menu__meta {
     display: none;
   }
 }

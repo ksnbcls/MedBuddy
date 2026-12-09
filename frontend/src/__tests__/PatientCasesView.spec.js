@@ -1,14 +1,20 @@
 import { describe, expect, it } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
+import { createPinia, setActivePinia } from 'pinia'
 import ElementPlus from 'element-plus'
 import * as ElementPlusIconsVue from '@element-plus/icons-vue'
 
 import PatientCasesView from '../views/patient/PatientCasesView.vue'
+import { useAuthStore } from '../stores/auth'
 
 function mountView() {
+  const pinia = createPinia()
+  setActivePinia(pinia)
+  useAuthStore(pinia).login({ account: '13800002048', password: '123456' })
+
   return mount(PatientCasesView, {
     global: {
-      plugins: [ElementPlus],
+      plugins: [pinia, ElementPlus],
       components: { ...ElementPlusIconsVue },
     },
   })

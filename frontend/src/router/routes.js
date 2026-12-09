@@ -1,5 +1,9 @@
 import MainLayout from '@/layouts/MainLayout.vue'
 
+const LoginView = () => import('@/views/auth/LoginView.vue')
+const RegisterView = () => import('@/views/auth/RegisterView.vue')
+const ForgotPasswordView = () => import('@/views/auth/ForgotPasswordView.vue')
+
 const DashboardView = () => import('@/views/DashboardView.vue')
 const PatientsView = () => import('@/views/doctor/PatientsView.vue')
 const ReportReviewView = () => import('@/views/doctor/ReportReviewView.vue')
@@ -10,13 +14,15 @@ const PatientHomeView = () => import('@/views/patient/PatientHomeView.vue')
 const PatientCasesView = () => import('@/views/patient/PatientCasesView.vue')
 const PatientReportsView = () => import('@/views/patient/PatientReportsView.vue')
 const PatientConsultationView = () => import('@/views/patient/PatientConsultationView.vue')
+const AdminDashboardView = () => import('@/views/admin/AdminDashboardView.vue')
+const AdminUsersView = () => import('@/views/admin/AdminUsersView.vue')
+const AdminExpertsView = () => import('@/views/admin/AdminExpertsView.vue')
+const AdminPermissionsView = () => import('@/views/admin/AdminPermissionsView.vue')
+const AdminAuditLogsView = () => import('@/views/admin/AdminAuditLogsView.vue')
+const AdminSettingsView = () => import('@/views/admin/AdminSettingsView.vue')
 const PlaceholderView = () => import('@/views/PlaceholderView.vue')
 const NotFoundView = () => import('@/views/NotFoundView.vue')
 
-/**
- * 菜单对应的页面路由。
- * 除医生/专家工作台外，其余模块本阶段统一渲染 PlaceholderView。
- */
 export const moduleRoutes = [
   {
     path: 'dashboard',
@@ -65,8 +71,8 @@ export const moduleRoutes = [
     name: 'reports',
     component: PatientReportsView,
     meta: {
-      title: '检查报告',
-      description: '查看检验检查结果、AI 解读与医生审核意见。',
+      title: '我的报告',
+      description: '查看自己的 AI 问诊报告与多学科会诊报告。',
     },
   },
   {
@@ -102,8 +108,8 @@ export const moduleRoutes = [
     name: 'report-review',
     component: ReportReviewView,
     meta: {
-      title: '报告审核',
-      description: '复核检查报告与 AI 分析意见，完成审核签发。',
+      title: '会诊报告',
+      description: '审核会诊报告、综合意见与后续建议，完成签发。',
     },
   },
   // 保留备用：专家库暂不进入医生端菜单，页面路由保留
@@ -128,16 +134,16 @@ export const moduleRoutes = [
   {
     path: 'admin',
     name: 'admin',
-    component: PlaceholderView,
+    component: AdminDashboardView,
     meta: {
-      title: '管理总览',
-      description: '平台运行概览与关键指标，后续接入真实统计数据。',
+      title: '管理工作台',
+      description: '平台运行概览、待办事项与系统状态。',
     },
   },
   {
     path: 'users',
     name: 'users',
-    component: PlaceholderView,
+    component: AdminUsersView,
     meta: {
       title: '用户管理',
       description: '平台用户账号、角色与状态管理。',
@@ -146,34 +152,25 @@ export const moduleRoutes = [
   {
     path: 'experts-admin',
     name: 'experts-admin',
-    component: PlaceholderView,
+    component: AdminExpertsView,
     meta: {
       title: '专家管理',
-      description: '专家入驻审核、资质与擅长领域维护。',
-    },
-  },
-  {
-    path: 'organizations',
-    name: 'organizations',
-    component: PlaceholderView,
-    meta: {
-      title: '机构管理',
-      description: '医疗机构信息与跨机构协同关系管理。',
+      description: '专家入驻审核与资质维护。',
     },
   },
   {
     path: 'permissions',
     name: 'permissions',
-    component: PlaceholderView,
+    component: AdminPermissionsView,
     meta: {
-      title: '权限管理',
+      title: '角色与权限',
       description: '角色权限矩阵与授权范围配置。',
     },
   },
   {
     path: 'audit-logs',
     name: 'audit-logs',
-    component: PlaceholderView,
+    component: AdminAuditLogsView,
     meta: {
       title: '审计日志',
       description: '关键操作留痕与追溯查询。',
@@ -182,19 +179,63 @@ export const moduleRoutes = [
   {
     path: 'settings',
     name: 'settings',
-    component: PlaceholderView,
+    component: AdminSettingsView,
     meta: {
       title: '系统设置',
-      description: '平台参数、通知与基础配置。',
+      description: '平台参数、通知与安全策略配置。',
     },
   },
 ]
 
+const ROUTE_ROLES = {
+  dashboard: ['doctor'],
+  patients: ['doctor'],
+  mdt: ['doctor'],
+  'report-review': ['doctor'],
+  'mdt-records': ['doctor'],
+  cases: ['doctor'],
+  experts: ['doctor'],
+  home: ['patient'],
+  consultation: ['patient'],
+  'my-cases': ['patient'],
+  reports: ['patient'],
+  profile: ['patient', 'doctor'],
+  admin: ['admin'],
+  users: ['admin'],
+  'experts-admin': ['admin'],
+  permissions: ['admin'],
+  'audit-logs': ['admin'],
+  settings: ['admin'],
+}
+
+moduleRoutes.forEach((route) => {
+  route.meta = { ...route.meta, roles: ROUTE_ROLES[route.path] ?? [] }
+})
+
 export const routes = [
+  {
+    path: '/login',
+    name: 'login',
+    component: LoginView,
+    meta: { title: '登录', public: true },
+  },
+  {
+    path: '/register',
+    name: 'register',
+    component: RegisterView,
+    meta: { title: '注册', public: true },
+  },
+  {
+    path: '/forgot-password',
+    name: 'forgot-password',
+    component: ForgotPasswordView,
+    meta: { title: '找回密码', public: true },
+  },
   {
     path: '/',
     component: MainLayout,
     redirect: '/dashboard',
+    meta: { requiresAuth: true },
     children: [
       ...moduleRoutes,
       {

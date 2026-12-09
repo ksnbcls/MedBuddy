@@ -6,10 +6,19 @@ import StatCard from '@/components/common/StatCard.vue'
 import StatusTag from '@/components/common/StatusTag.vue'
 import ReportDetailDrawer from '@/components/patient/ReportDetailDrawer.vue'
 import {
-  patientReports,
   reportStatusOptions,
   reportTypeOptions,
 } from '@/mock/patient/reports'
+import { getPatientReportList } from '@/mock/patient/patientData'
+import { useAuthStore } from '@/stores/auth'
+import { useReportsStore } from '@/stores/reports'
+
+const authStore = useAuthStore()
+const reportsStore = useReportsStore()
+const reports = computed(() => {
+  const patientId = authStore.user?.patientId
+  return [...reportsStore.getReportsForPatient(patientId), ...getPatientReportList(patientId)]
+})
 
 const keyword = ref('')
 const typeFilter = ref('')
@@ -20,11 +29,12 @@ const activeReportId = ref('')
 const filteredReports = computed(() => {
   const kw = keyword.value.trim().toLowerCase()
 
-  return patientReports.filter((item) => {
+  return reports.value.filter((item) => {
     const matchesKeyword =
       !kw ||
       item.name.toLowerCase().includes(kw) ||
-      item.indicators.some((indicator) => indicator.name.toLowerCase().includes(kw))
+      item.summary.toLowerCase().includes(kw) ||
+      item.source.toLowerCase().includes(kw)
     const matchesType = !typeFilter.value || item.type === typeFilter.value
     const matchesStatus = !statusFilter.value || item.status === statusFilter.value
 
@@ -33,17 +43,13 @@ const filteredReports = computed(() => {
 })
 
 const activeReport = computed(
-  () => patientReports.find((item) => item.id === activeReportId.value) ?? null,
+  () => reports.value.find((item) => item.id === activeReportId.value) ?? null,
 )
 
-function abnormalCount(report) {
-  return report.indicators.filter((item) => item.status !== '正常').length
-}
-
 const stats = computed(() => {
-  const total = patientReports.length
-  const pending = patientReports.filter((item) => item.status === '待查看').length
-  const abnormal = patientReports.reduce((sum, item) => sum + abnormalCount(item), 0)
+  const total = reports.value.length
+  const pending = reports.value.filter((item) => item.status === '待查看').length
+  const consultations = reports.value.filter((item) => item.type === '会诊报告').length
 
   return [
     {
@@ -51,7 +57,7 @@ const stats = computed(() => {
       label: '报告总数',
       value: total,
       unit: '份',
-      trend: '2026 年检查记录',
+      trend: total ? '问诊与会诊报告' : '暂无报告记录',
       icon: 'Document',
       tone: 'slate',
     },
@@ -60,17 +66,17 @@ const stats = computed(() => {
       label: '待查看报告',
       value: pending,
       unit: '份',
-      trend: '建议尽快查看',
+      trend: pending ? '建议尽快查看' : '暂无待查看报告',
       icon: 'Bell',
       tone: 'amber',
     },
     {
-      key: 'abnormal',
-      label: '异常指标',
-      value: abnormal,
-      unit: '项',
-      trend: '需结合医生意见关注',
-      icon: 'WarningFilled',
+      key: 'consultation',
+      label: '会诊报告',
+      value: consultations,
+      unit: '份',
+      trend: consultations ? '多学科会诊结论' : '暂无会诊报告',
+      icon: 'ChatLineSquare',
       tone: 'violet',
     },
   ]
@@ -90,7 +96,7 @@ function resetFilters() {
 
 <template>
   <section class="patient-reports mb-page">
-    <PageHeader title="检查报告" description="查看检验检查结果、AI 解读与医生审核意见">
+    <PageHeader title="我的报告" description="查看自己的 AI 问诊报告与多学科会诊报告">
       <template #actions>
         <el-tag type="warning" effect="plain" round>演示数据</el-tag>
       </template>
@@ -114,7 +120,7 @@ function resetFilters() {
         <el-input
           v-model="keyword"
           class="toolbar__search"
-          placeholder="搜索报告名称 / 检查项目"
+          placeholder="搜索报告名称 / 摘要 / 来源"
           clearable
         >
           <template #prefix>
@@ -165,8 +171,8 @@ function resetFilters() {
             @keydown.enter.prevent="openDetail(item)"
           >
             <div class="report-date">
-              <strong>{{ item.examDate.slice(5) }}</strong>
-              <span>{{ item.examDate.slice(0, 4) }}</span>
+              <strong>{{ item.date.slice(5) }}</strong>
+              <span>{{ item.date.slice(0, 4) }}</span>
             </div>
 
             <div class="report-main">
@@ -176,20 +182,14 @@ function resetFilters() {
               </div>
               <div class="report-meta">
                 <el-tag size="small" effect="plain" round>{{ item.type }}</el-tag>
-                <span>{{ item.department }}</span>
-                <span class="report-meta__dot">·</span>
-                <span>报告编号 {{ item.reportNo }}</span>
+                <span>{{ item.source }}</span>
+                <span v-if="item.doctor" class="report-meta__dot">·</span>
+                <span v-if="item.doctor">{{ item.doctor }} 审核</span>
               </div>
             </div>
 
             <div class="report-side">
-              <span
-                v-if="abnormalCount(item)"
-                class="report-abnormal"
-              >
-                {{ abnormalCount(item) }} 项异常
-              </span>
-              <span v-else class="report-normal">指标正常</span>
+              <span v-if="item.type === '会诊报告'" class="report-tag">多学科会诊</span>
               <span class="report-action">
                 查看详情
                 <el-icon><ArrowRight /></el-icon>
@@ -199,7 +199,14 @@ function resetFilters() {
         </li>
       </ul>
 
-      <p v-else class="report-empty">没有匹配的报告，试试调整搜索或筛选条件。</p>
+      <div v-else class="report-empty">
+        <template v-if="!reports.length">
+          <p class="report-empty__title">暂无报告</p>
+          <p class="report-empty__desc">完成 AI 问诊或多学科会诊后，报告会显示在这里。</p>
+          <RouterLink class="report-empty__link" to="/consultation">前往 AI 问诊</RouterLink>
+        </template>
+        <p v-else class="report-empty__desc">没有匹配的报告，试试调整搜索或筛选条件。</p>
+      </div>
     </section>
 
     <ReportDetailDrawer v-model="drawerVisible" :report="activeReport" />
@@ -336,15 +343,7 @@ function resetFilters() {
   align-items: flex-end;
 }
 
-.report-abnormal {
-  padding: 2px 9px;
-  font-size: 11px;
-  color: var(--el-color-danger);
-  background-color: var(--el-color-danger-light-9);
-  border-radius: 999px;
-}
-
-.report-normal {
+.report-tag {
   padding: 2px 9px;
   font-size: 11px;
   color: var(--mb-accent);
@@ -361,11 +360,28 @@ function resetFilters() {
 }
 
 .report-empty {
-  margin: 0;
   padding: 32px 16px;
-  font-size: 13px;
-  color: var(--mb-text-muted);
   text-align: center;
+}
+
+.report-empty__title {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 500;
+  color: var(--mb-text-secondary);
+}
+
+.report-empty__desc {
+  margin: 6px 0 0;
+  font-size: 12px;
+  color: var(--mb-text-muted);
+}
+
+.report-empty__link {
+  display: inline-block;
+  margin-top: 10px;
+  font-size: 12px;
+  color: var(--mb-accent);
 }
 
 @media (max-width: 1320px) {

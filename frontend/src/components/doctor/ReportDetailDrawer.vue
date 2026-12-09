@@ -61,7 +61,9 @@ function submitReview(status) {
       <div v-if="report" class="drawer-head">
         <div class="drawer-head__main">
           <h2 class="drawer-head__name">{{ report.name }}</h2>
-          <span class="drawer-head__meta">{{ report.id }} · {{ report.type }}</span>
+          <span class="drawer-head__meta">
+            {{ report.id }} · 会诊任务 {{ report.mdtId }} · {{ report.department }}
+          </span>
         </div>
         <StatusTag :status="report.status" />
       </div>
@@ -84,23 +86,27 @@ function submitReview(status) {
       </section>
 
       <section class="report-section">
-        <h3 class="report-section__title">主诉及现病史</h3>
+        <h3 class="report-section__title">主诉及会诊摘要</h3>
         <p class="report-text"><span class="report-text__label">主诉：</span>{{ report.chiefComplaint }}</p>
-        <p class="report-text"><span class="report-text__label">现病史：</span>{{ report.presentIllness }}</p>
+        <p class="report-text"><span class="report-text__label">会诊摘要：</span>{{ report.caseSummary }}</p>
       </section>
 
       <section class="report-section">
-        <h3 class="report-section__title">检查结果</h3>
-        <p class="report-text">{{ report.findings }}</p>
+        <h3 class="report-section__title">参与专家</h3>
+        <div class="tag-row">
+          <el-tag v-for="item in report.participants" :key="item" size="small" effect="plain" round>
+            {{ item }}
+          </el-tag>
+        </div>
       </section>
 
       <section class="report-section">
-        <h3 class="report-section__title">AI 分析意见</h3>
+        <h3 class="report-section__title">专科智能体意见</h3>
         <div class="ai-list">
-          <article v-for="item in report.aiOpinions" :key="item.agent" class="ai-item">
+          <article v-for="item in report.specialistOpinions" :key="item.agent" class="ai-item">
             <header class="ai-item__head">
               <span class="ai-item__agent">{{ item.agent }}</span>
-              <el-tag size="small" effect="plain" round>置信度 {{ item.confidence }}</el-tag>
+              <el-tag size="small" effect="plain" round>AI 辅助意见</el-tag>
             </header>
             <p class="ai-item__opinion">{{ item.opinion }}</p>
           </article>
@@ -108,15 +114,29 @@ function submitReview(status) {
       </section>
 
       <section class="report-section">
-        <h3 class="report-section__title">综合诊断建议</h3>
-        <p class="report-text">{{ report.diagnosis }}</p>
+        <h3 class="report-section__title">医生讨论要点</h3>
+        <ul class="discussion-list">
+          <li v-for="item in report.doctorDiscussion" :key="item">{{ item }}</li>
+        </ul>
       </section>
 
       <section class="report-section">
-        <h3 class="report-section__title">医学依据</h3>
-        <ol class="evidence-list">
-          <li v-for="item in report.evidence" :key="item">{{ item }}</li>
-        </ol>
+        <h3 class="report-section__title">综合会诊结论</h3>
+        <p class="report-text">{{ report.conclusion }}</p>
+      </section>
+
+      <section class="report-section">
+        <h3 class="report-section__title">风险提示</h3>
+        <ul class="discussion-list">
+          <li v-for="item in report.risks" :key="item">{{ item }}</li>
+        </ul>
+      </section>
+
+      <section class="report-section">
+        <h3 class="report-section__title">随访建议</h3>
+        <ul class="discussion-list">
+          <li v-for="item in report.followUp" :key="item">{{ item }}</li>
+        </ul>
       </section>
 
       <section class="report-section review">
@@ -244,6 +264,24 @@ function submitReview(status) {
   line-height: 1.8;
   color: var(--mb-text-secondary);
   list-style: decimal;
+}
+
+.tag-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.discussion-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 0;
+  padding-left: 18px;
+  font-size: 13px;
+  line-height: 1.8;
+  color: var(--mb-text-secondary);
+  list-style: disc;
 }
 
 .review {
