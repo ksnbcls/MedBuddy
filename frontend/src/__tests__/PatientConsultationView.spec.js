@@ -105,6 +105,7 @@ describe('患者端 AI 智能问诊', () => {
     await flushPromises()
 
     expect(wrapper.find('.composer__send').attributes('disabled')).toBeDefined()
+    expect(wrapper.findAll('.attach-btn')).toHaveLength(2)
 
     await wrapper.find('.composer__input').setValue('   ')
     await wrapper.find('.composer__send').trigger('click')

@@ -2,8 +2,10 @@
 import { computed, nextTick, onUnmounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { Cpu } from '@element-plus/icons-vue'
+import { Cpu, Top } from '@element-plus/icons-vue'
 import PageHeader from '@/components/common/PageHeader.vue'
+import AttachmentPicker from '@/components/chat/AttachmentPicker.vue'
+import AttachmentCards from '@/components/chat/AttachmentCards.vue'
 import {
   agentProfiles,
   buildConsultationReply,
@@ -19,6 +21,7 @@ const patient = computed(() => authStore.currentPatientProfile)
 
 const messages = ref([])
 const draft = ref('')
+const pendingAttachments = ref([])
 const isReplying = ref(false)
 const ended = ref(false)
 const messagesRef = ref(null)
@@ -137,11 +140,18 @@ function scheduleReply(script) {
 
 function sendMessage(text) {
   const content = (text ?? draft.value).trim()
-  if (!content || isReplying.value || ended.value) return
+  const attachments = [...pendingAttachments.value]
+  if ((!content && !attachments.length) || isReplying.value || ended.value) return
 
   draft.value = ''
-  pushMessage({ type: 'patient', name: patient.value?.name ?? '患者', content })
-  scheduleReply(buildConsultationReply(content))
+  pendingAttachments.value = []
+  pushMessage({
+    type: 'patient',
+    name: patient.value?.name ?? '患者',
+    content,
+    attachments,
+  })
+  scheduleReply(buildConsultationReply(content || '请查看我上传的附件'))
 }
 
 function useQuick(question) {
@@ -294,7 +304,11 @@ onUnmounted(() => {
                   </span>
                   <span class="msg__time">{{ message.time }}</span>
                 </div>
-                <p class="msg__content">{{ message.content }}</p>
+                <p v-if="message.content" class="msg__content">{{ message.content }}</p>
+                <AttachmentCards
+                  v-if="message.attachments?.length"
+                  :attachments="message.attachments"
+                />
               </div>
             </li>
 
@@ -323,22 +337,30 @@ onUnmounted(() => {
           </div>
 
           <div class="composer__row">
-            <textarea
-              v-model="draft"
-              class="composer__input"
-              rows="2"
-              :disabled="isReplying"
-              placeholder="请描述您的症状、持续时间和伴随情况…"
-              @keydown.enter.exact.prevent="sendMessage()"
-            ></textarea>
-            <el-button
-              class="composer__send"
-              type="primary"
-              :disabled="!draft.trim() || isReplying"
-              @click="sendMessage()"
-            >
-              发送
-            </el-button>
+            <div class="composer__field">
+              <AttachmentPicker
+                v-model="pendingAttachments"
+                :disabled="isReplying || ended"
+              />
+              <textarea
+                v-model="draft"
+                class="composer__input"
+                rows="2"
+                :disabled="isReplying"
+                placeholder="请描述您的症状、持续时间和伴随情况…"
+                @keydown.enter.exact.prevent="sendMessage()"
+              ></textarea>
+              <el-button
+                class="composer__send"
+                circle
+                type="primary"
+                aria-label="发送消息"
+                :disabled="(!draft.trim() && !pendingAttachments.length) || isReplying"
+                @click="sendMessage()"
+              >
+                <el-icon><Top /></el-icon>
+              </el-button>
+            </div>
           </div>
 
           <p class="composer__note">
@@ -460,15 +482,15 @@ onUnmounted(() => {
 
 <style scoped>
 .consult-page {
-  padding-bottom: 8px;
+  padding-bottom: 0;
 }
 
 .consult-layout {
   display: grid;
   grid-template-columns: minmax(0, 1fr) 300px;
   gap: 16px;
-  height: calc(100vh - 250px);
-  min-height: 560px;
+  height: calc(100vh - 196px);
+  min-height: 620px;
 }
 
 /* 对话区 */
@@ -815,6 +837,53 @@ onUnmounted(() => {
   align-items: flex-end;
 }
 
+.composer__input-wrap {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.composer__field {
+  position: relative;
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+  padding: 8px 12px;
+  background-color: var(--mb-surface-muted);
+  border: 1px solid var(--mb-border);
+  border-radius: var(--mb-radius-control);
+}
+
+.composer__field:focus-within {
+  border-color: var(--mb-accent);
+}
+
+.composer__field :deep(.attach-picker) {
+  display: contents;
+}
+
+.composer__field :deep(.attach-preview) {
+  order: 0;
+  margin: 0 0 6px;
+}
+
+.composer__field :deep(.attach-actions) {
+  order: 2;
+  margin: 4px 0 0;
+}
+
+.composer__field .composer__input {
+  order: 1;
+  width: 100%;
+  min-height: 46px;
+  padding: 2px 44px 2px 0;
+  background-color: transparent;
+  border: none;
+  border-radius: 0;
+}
+
 .composer__input {
   flex: 1;
   min-width: 0;
@@ -844,7 +913,18 @@ onUnmounted(() => {
 }
 
 .composer__send {
-  flex: none;
+  position: absolute;
+  right: 10px;
+  bottom: 10px;
+  width: 30px;
+  height: 30px;
+  padding: 0;
+}
+
+.composer__send.is-disabled {
+  color: var(--mb-text-muted);
+  background-color: var(--mb-surface);
+  border: 1px solid var(--mb-border);
 }
 
 .composer__note {
@@ -992,7 +1072,7 @@ onUnmounted(() => {
   }
 
   .chat-panel {
-    min-height: 620px;
+    min-height: 640px;
   }
 
   .consult-side {

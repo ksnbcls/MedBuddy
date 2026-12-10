@@ -6,7 +6,7 @@ import * as ElementPlusIconsVue from '@element-plus/icons-vue'
 
 import App from '../App.vue'
 import router from '../router'
-import { THEME_STORAGE_KEY, useAppStore } from '../stores/app'
+import { SIDEBAR_STORAGE_KEY, THEME_STORAGE_KEY, useAppStore } from '../stores/app'
 import { useAuthStore } from '../stores/auth'
 
 if (typeof window !== 'undefined') {
@@ -138,6 +138,18 @@ describe('App', () => {
     expect(appStore.theme).toBe('light')
     expect(window.localStorage.getItem(THEME_STORAGE_KEY)).toBe('light')
     expect(document.documentElement.dataset.theme).toBe('light')
+  })
+
+  it('remembers the collapsed sidebar state', async () => {
+    const { pinia } = await mountApp('doctor')
+    const appStore = useAppStore(pinia)
+
+    appStore.setSidebarCollapsed(true)
+    expect(window.localStorage.getItem(SIDEBAR_STORAGE_KEY)).toBe('1')
+
+    const freshPinia = createPinia()
+    setActivePinia(freshPinia)
+    expect(useAppStore(freshPinia).sidebarCollapsed).toBe(true)
   })
 
   it('restores the authenticated session after a simulated refresh', async () => {

@@ -1,6 +1,7 @@
 <script setup>
 import { computed, nextTick, reactive, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
+import { Top } from '@element-plus/icons-vue'
 import StatusTag from '@/components/common/StatusTag.vue'
 import { getPatientById, patients } from '@/mock/doctor/patients'
 import {
@@ -17,6 +18,8 @@ import {
 } from '@/mock/doctor/mdtFinalOpinions'
 import MdtSummaryDrawer from '@/components/doctor/MdtSummaryDrawer.vue'
 import MdtFinalOpinionDrawer from '@/components/doctor/MdtFinalOpinionDrawer.vue'
+import AttachmentPicker from '@/components/chat/AttachmentPicker.vue'
+import AttachmentCards from '@/components/chat/AttachmentCards.vue'
 
 const roomList = ref(
   mdtTasks.map((task) => {
@@ -44,8 +47,13 @@ const roomList = ref(
 
 const activeTaskId = ref(roomList.value[0].id)
 const draft = ref('')
+const pendingAttachments = ref([])
 const replyTarget = ref(null)
 const messagesRef = ref(null)
+const videoMicOn = ref(true)
+const videoCameraOn = ref(true)
+const screenSharing = ref(false)
+const videoEnded = ref(false)
 
 const activeTask = computed(
   () => roomList.value.find((task) => task.id === activeTaskId.value) ?? roomList.value[0],
@@ -153,6 +161,7 @@ function scrollToBottom() {
 
 watch(activeTaskId, () => {
   draft.value = ''
+  pendingAttachments.value = []
   replyTarget.value = null
   scrollToBottom()
 })
@@ -197,7 +206,8 @@ function pushAiReply(target, question) {
 
 function sendMessage() {
   const content = draft.value.trim()
-  if (!content || !isActive.value) return
+  const attachments = [...pendingAttachments.value]
+  if ((!content && !attachments.length) || !isActive.value) return
 
   const target = replyTarget.value
 
@@ -209,17 +219,38 @@ function sendMessage() {
     department: '心血管内科',
     time: nowTime(),
     content,
+    attachments,
     replyTo: target ? { name: target.name, content: target.content } : null,
   })
 
   draft.value = ''
+  pendingAttachments.value = []
   replyTarget.value = null
 
   if (target && target.type !== 'doctor') {
-    pushAiReply(target, content)
+    pushAiReply(target, content || '请查看我上传的附件')
   }
 
   scrollToBottom()
+}
+
+function toggleVideoMic() {
+  videoMicOn.value = !videoMicOn.value
+}
+
+function toggleVideoCamera() {
+  videoCameraOn.value = !videoCameraOn.value
+}
+
+function toggleScreenShare() {
+  screenSharing.value = !screenSharing.value
+}
+
+function endVideoMeeting() {
+  if (videoEnded.value) return
+  videoEnded.value = true
+  screenSharing.value = false
+  ElMessage.success('视频会诊已结束（模拟操作）')
 }
 
 const createVisible = ref(false)
@@ -556,41 +587,27 @@ function completeDispatch(dispatch) {
 
 <template>
   <section class="mdt-room">
-    <aside class="mdt-tasks mb-panel">
-      <header class="mdt-tasks__head">
-        <h2 class="mdt-tasks__title">会诊任务</h2>
-        <div class="mdt-tasks__meta">
-          <el-tag type="warning" size="small" effect="plain" round>演示数据</el-tag>
-          <span>{{ roomList.length }} 个</span>
-        </div>
-      </header>
-
-      <div class="mdt-tasks__create">
-        <el-button class="mdt-create-btn" type="primary" size="small" @click="openCreate">
+    <section class="mdt-chat mb-panel">
+      <div class="mdt-taskbar">
+        <el-select
+          :model-value="activeTaskId"
+          class="mdt-taskbar__select"
+          size="small"
+          @change="selectTask"
+        >
+          <el-option
+            v-for="task in roomList"
+            :key="task.id"
+            :label="`${patientName(task.patientId)} · ${task.topic}`"
+            :value="task.id"
+          />
+        </el-select>
+        <span class="mdt-taskbar__count">共 {{ roomList.length }} 个会诊任务</span>
+        <el-button class="mdt-taskbar__create" size="small" type="primary" @click="openCreate">
           发起会诊
         </el-button>
       </div>
 
-      <ul class="mdt-tasks__list">
-        <li v-for="task in roomList" :key="task.id">
-          <button
-            type="button"
-            class="mdt-task"
-            :class="{ 'mdt-task--active': task.id === activeTaskId }"
-            @click="selectTask(task.id)"
-          >
-            <div class="mdt-task__top">
-              <span class="mdt-task__patient">{{ patientName(task.patientId) }}</span>
-              <StatusTag :status="task.status" />
-            </div>
-            <p class="mdt-task__topic">{{ task.topic }}</p>
-            <span class="mdt-task__time">{{ task.startedAt }}</span>
-          </button>
-        </li>
-      </ul>
-    </aside>
-
-    <section class="mdt-chat mb-panel">
       <header class="mdt-chat__head">
         <div class="mdt-chat__title">
           <h2>{{ activeTask.topic }}</h2>
@@ -705,37 +722,124 @@ function completeDispatch(dispatch) {
               回复 @{{ message.replyTo.name }}：{{ message.replyTo.content }}
             </blockquote>
 
-            <p class="mdt-msg__content">{{ message.content }}</p>
+            <p v-if="message.content" class="mdt-msg__content">{{ message.content }}</p>
+            <AttachmentCards
+              v-if="message.attachments?.length"
+              :attachments="message.attachments"
+            />
           </div>
         </li>
       </ul>
+    </section>
 
-      <footer class="mdt-composer">
-        <div v-if="replyTarget" class="mdt-composer__reply">
-          <span class="mdt-composer__reply-text">
-            回复 @{{ replyTarget.name }}：{{ replyTarget.content }}
-          </span>
-          <button
-            type="button"
-            class="mdt-composer__cancel"
-            aria-label="取消回复"
-            @click="cancelReply"
-          >
-            ×
-          </button>
+    <section class="mdt-video mb-panel">
+      <header class="mdt-video__head">
+        <div>
+          <h2 class="mdt-video__title">视频会诊</h2>
+          <p class="mdt-video__meta">模拟视频界面 · 后续可接入 WebRTC</p>
         </div>
+        <span class="mdt-video__status" :class="{ 'mdt-video__status--off': videoEnded }">
+          <i></i>
+          {{ videoEnded ? '会议已结束' : '已连接（模拟）' }}
+        </span>
+      </header>
 
-        <p v-if="!isActive" class="mdt-composer__locked">
-          {{
-            activeTask.status === '已归档'
-              ? '会诊已归档，仅可查看完整历史记录。'
-              : activeTask.status === '已完成'
-                ? '会诊已结束，仅可查看历史消息。'
-                : '会诊尚未开始，暂不能发送消息。'
-          }}
-        </p>
+      <div class="mdt-video__stage">
+        <div v-if="!videoEnded" class="mdt-video__main">
+          <span class="mdt-video__avatar">{{ currentDoctor.name.slice(0, 1) }}</span>
+          <strong>{{ currentDoctor.name }}</strong>
+          <small>{{ videoCameraOn ? '主画面 · 模拟视频流' : '摄像头已关闭' }}</small>
+          <span v-if="screenSharing" class="mdt-video__sharing">屏幕共享中</span>
+        </div>
+        <div v-else class="mdt-video__off">
+          <el-icon><SwitchButton /></el-icon>
+          <strong>视频会议已结束</strong>
+          <small>本阶段为模拟界面，不包含真实音视频连接</small>
+        </div>
+      </div>
 
-        <div class="mdt-composer__row">
+      <div class="mdt-video__thumbs">
+        <div v-for="doctor in doctors" :key="doctor.id" class="mdt-video-thumb">
+          <span class="mdt-video-thumb__avatar">{{ doctor.name.slice(0, 1) }}</span>
+          <span class="mdt-video-thumb__name">{{ doctor.name }}</span>
+        </div>
+      </div>
+
+      <div class="mdt-video__controls">
+        <el-tooltip :content="videoMicOn ? '关闭麦克风' : '打开麦克风'" placement="top">
+          <el-button
+            class="mdt-video__btn"
+            circle
+            :type="videoMicOn ? 'default' : 'danger'"
+            :aria-label="videoMicOn ? '关闭麦克风' : '打开麦克风'"
+            @click="toggleVideoMic"
+          >
+            <el-icon><Microphone v-if="videoMicOn" /><Mute v-else /></el-icon>
+          </el-button>
+        </el-tooltip>
+        <el-tooltip :content="videoCameraOn ? '关闭摄像头' : '打开摄像头'" placement="top">
+          <el-button
+            class="mdt-video__btn"
+            circle
+            :type="videoCameraOn ? 'default' : 'danger'"
+            :aria-label="videoCameraOn ? '关闭摄像头' : '打开摄像头'"
+            @click="toggleVideoCamera"
+          >
+            <el-icon><VideoCamera v-if="videoCameraOn" /><VideoCameraFilled v-else /></el-icon>
+          </el-button>
+        </el-tooltip>
+        <el-tooltip :content="screenSharing ? '停止屏幕共享' : '共享屏幕'" placement="top">
+          <el-button
+            class="mdt-video__btn"
+            circle
+            :type="screenSharing ? 'primary' : 'default'"
+            aria-label="共享屏幕"
+            @click="toggleScreenShare"
+          >
+            <el-icon><Monitor /></el-icon>
+          </el-button>
+        </el-tooltip>
+        <el-button
+          class="mdt-video__end"
+          type="danger"
+          plain
+          size="small"
+          :disabled="videoEnded"
+          @click="endVideoMeeting"
+        >
+          结束会议
+        </el-button>
+      </div>
+    </section>
+
+    <footer class="mdt-composer mdt-composer--wide mb-panel">
+      <div v-if="replyTarget" class="mdt-composer__reply">
+        <span class="mdt-composer__reply-text">
+          回复 @{{ replyTarget.name }}：{{ replyTarget.content }}
+        </span>
+        <button
+          type="button"
+          class="mdt-composer__cancel"
+          aria-label="取消回复"
+          @click="cancelReply"
+        >
+          ×
+        </button>
+      </div>
+
+      <p v-if="!isActive" class="mdt-composer__locked">
+        {{
+          activeTask.status === '已归档'
+            ? '会诊已归档，仅可查看完整历史记录。'
+            : activeTask.status === '已完成'
+              ? '会诊已结束，仅可查看历史消息。'
+              : '会诊尚未开始，暂不能发送消息。'
+        }}
+      </p>
+
+      <div class="mdt-composer__row">
+        <div class="mdt-composer__field">
+          <AttachmentPicker v-model="pendingAttachments" :disabled="!isActive" />
           <textarea
             v-model="draft"
             class="mdt-composer__input"
@@ -748,15 +852,17 @@ function completeDispatch(dispatch) {
           ></textarea>
           <el-button
             class="mdt-composer__send"
+            circle
             type="primary"
-            :disabled="!isActive || !draft.trim()"
+            aria-label="发送消息"
+            :disabled="!isActive || (!draft.trim() && !pendingAttachments.length)"
             @click="sendMessage"
           >
-            发送
+            <el-icon><Top /></el-icon>
           </el-button>
         </div>
-      </footer>
-    </section>
+      </div>
+    </footer>
 
     <aside class="mdt-info">
       <section class="mb-panel mdt-info__card">
@@ -1070,26 +1176,51 @@ function completeDispatch(dispatch) {
 <style scoped>
 .mdt-room {
   display: grid;
-  grid-template-areas: 'tasks chat info';
-  grid-template-columns: 250px minmax(0, 1fr) 288px;
+  grid-template-areas:
+    'chat video info'
+    'composer composer info';
+  grid-template-columns: minmax(360px, 0.76fr) minmax(0, 1.24fr) 288px;
+  grid-template-rows: minmax(0, 1fr) auto;
   gap: 16px;
   height: calc(100vh - 112px);
-  min-height: 520px;
+  min-height: 620px;
 }
 
-.mdt-tasks,
-.mdt-chat {
+.mdt-chat,
+.mdt-video {
   display: flex;
   flex-direction: column;
   overflow: hidden;
 }
 
-.mdt-tasks {
-  grid-area: tasks;
-}
-
 .mdt-chat {
   grid-area: chat;
+}
+
+.mdt-video {
+  grid-area: video;
+}
+
+.mdt-taskbar {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  padding: 10px 16px 0;
+}
+
+.mdt-taskbar__select {
+  width: min(320px, 58%);
+}
+
+.mdt-taskbar__count {
+  font-size: 11px;
+  color: var(--mb-text-muted);
+}
+
+.mdt-taskbar__create {
+  margin-left: auto;
 }
 
 .mdt-tasks__head {
@@ -1435,6 +1566,194 @@ function completeDispatch(dispatch) {
   border-top: 1px solid var(--mb-border);
 }
 
+.mdt-composer--wide {
+  grid-area: composer;
+  padding: 10px 16px 12px;
+  border: 1px solid var(--mb-border);
+}
+
+.mdt-video__head {
+  display: flex;
+  flex: none;
+  gap: 10px;
+  align-items: flex-start;
+  justify-content: space-between;
+  padding: 14px 16px 10px;
+  border-bottom: 1px solid var(--mb-border);
+}
+
+.mdt-video__title {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--mb-text);
+}
+
+.mdt-video__meta {
+  margin: 3px 0 0;
+  font-size: 10px;
+  color: var(--mb-text-muted);
+}
+
+.mdt-video__status {
+  display: inline-flex;
+  flex: none;
+  gap: 5px;
+  align-items: center;
+  font-size: 11px;
+  color: var(--mb-accent);
+}
+
+.mdt-video__status i {
+  width: 6px;
+  height: 6px;
+  background-color: var(--mb-accent);
+  border-radius: 50%;
+}
+
+.mdt-video__status--off {
+  color: var(--mb-text-muted);
+}
+
+.mdt-video__status--off i {
+  background-color: var(--mb-text-muted);
+}
+
+.mdt-video__stage {
+  display: flex;
+  flex: 1;
+  min-height: 200px;
+  padding: 14px;
+}
+
+.mdt-video__main {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 5px;
+  align-items: center;
+  justify-content: center;
+  background:
+    radial-gradient(circle at 50% 42%, var(--mb-accent-soft), transparent 62%),
+    var(--mb-surface-muted);
+  border: 1px solid var(--mb-border);
+  border-radius: 12px;
+}
+
+.mdt-video__avatar,
+.mdt-video-thumb__avatar {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-weight: 600;
+  color: var(--mb-accent-contrast);
+  background: linear-gradient(135deg, var(--mb-accent), var(--mb-accent-strong));
+  border-radius: 50%;
+}
+
+.mdt-video__avatar {
+  width: 58px;
+  height: 58px;
+  font-size: 22px;
+}
+
+.mdt-video__main strong {
+  font-size: 13px;
+  color: var(--mb-text);
+}
+
+.mdt-video__main small,
+.mdt-video__off small {
+  font-size: 10px;
+  color: var(--mb-text-muted);
+}
+
+.mdt-video__sharing {
+  margin-top: 4px;
+  padding: 2px 8px;
+  font-size: 10px;
+  color: var(--mb-accent);
+  background-color: var(--mb-accent-soft);
+  border-radius: 999px;
+}
+
+.mdt-video__off {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 6px;
+  align-items: center;
+  justify-content: center;
+  color: var(--mb-text-muted);
+  background-color: var(--mb-surface-muted);
+  border: 1px dashed var(--mb-border);
+  border-radius: 12px;
+}
+
+.mdt-video__off .el-icon {
+  font-size: 26px;
+}
+
+.mdt-video__off strong {
+  font-size: 13px;
+  color: var(--mb-text-secondary);
+}
+
+.mdt-video__thumbs {
+  display: flex;
+  flex: none;
+  gap: 8px;
+  padding: 0 14px 10px;
+  overflow-x: auto;
+}
+
+.mdt-video-thumb {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  gap: 4px;
+  align-items: center;
+  width: 62px;
+  padding: 7px 6px;
+  background-color: var(--mb-surface-muted);
+  border: 1px solid var(--mb-border);
+  border-radius: 8px;
+}
+
+.mdt-video-thumb__avatar {
+  width: 26px;
+  height: 26px;
+  font-size: 11px;
+}
+
+.mdt-video-thumb__name {
+  max-width: 100%;
+  overflow: hidden;
+  font-size: 10px;
+  color: var(--mb-text-muted);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.mdt-video__controls {
+  display: flex;
+  flex: none;
+  gap: 8px;
+  align-items: center;
+  justify-content: center;
+  padding: 10px 14px;
+  border-top: 1px solid var(--mb-border);
+}
+
+.mdt-video__btn {
+  width: 32px;
+  height: 32px;
+}
+
+.mdt-video__end {
+  margin-left: auto;
+}
+
 .mdt-composer__reply {
   display: flex;
   gap: 10px;
@@ -1476,10 +1795,51 @@ function completeDispatch(dispatch) {
   align-items: flex-end;
 }
 
+.mdt-composer__field {
+  position: relative;
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+  padding: 8px 12px;
+  background-color: var(--mb-surface-muted);
+  border: 1px solid var(--mb-border);
+  border-radius: var(--mb-radius-control);
+}
+
+.mdt-composer__field:focus-within {
+  border-color: var(--mb-accent);
+}
+
+.mdt-composer__field :deep(.attach-picker) {
+  display: contents;
+}
+
+.mdt-composer__field :deep(.attach-preview) {
+  order: 0;
+  margin: 0 0 6px;
+}
+
+.mdt-composer__field :deep(.attach-actions) {
+  order: 2;
+  margin: 4px 0 0;
+}
+
+.mdt-composer__field .mdt-composer__input {
+  order: 1;
+  width: 100%;
+  min-height: 46px;
+  padding: 2px 44px 2px 0;
+  background-color: transparent;
+  border: none;
+  border-radius: 0;
+}
+
 .mdt-composer__input {
   flex: 1;
+  width: 100%;
   min-width: 0;
-  padding: 9px 12px;
+  padding: 9px 52px 9px 12px;
   font: inherit;
   font-size: 13px;
   line-height: 1.6;
@@ -1500,7 +1860,18 @@ function completeDispatch(dispatch) {
 }
 
 .mdt-composer__send {
-  flex: none;
+  position: absolute;
+  right: 10px;
+  bottom: 10px;
+  width: 30px;
+  height: 30px;
+  padding: 0;
+}
+
+.mdt-composer__send.is-disabled {
+  color: var(--mb-text-muted);
+  background-color: var(--mb-surface);
+  border: 1px solid var(--mb-border);
 }
 
 .ai-card__head {
@@ -1900,15 +2271,20 @@ function completeDispatch(dispatch) {
 @media (max-width: 1280px) {
   .mdt-room {
     grid-template-areas:
-      'tasks chat'
+      'chat video'
+      'composer composer'
       'info info';
-    grid-template-columns: 220px minmax(0, 1fr);
+    grid-template-columns: minmax(320px, 0.82fr) minmax(360px, 1.18fr);
     height: auto;
     min-height: 0;
   }
 
   .mdt-chat {
     min-height: 520px;
+  }
+
+  .mdt-video {
+    min-height: 420px;
   }
 
   .mdt-info {
@@ -1924,7 +2300,12 @@ function completeDispatch(dispatch) {
 
 @media (max-width: 1080px) {
   .mdt-room {
-    grid-template-columns: 200px minmax(0, 1fr);
+    grid-template-areas:
+      'chat'
+      'video'
+      'composer'
+      'info';
+    grid-template-columns: minmax(0, 1fr);
   }
 }
 </style>

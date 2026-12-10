@@ -15,6 +15,14 @@ function mountView() {
   })
 }
 
+function selectTask(wrapper, index) {
+  const select = wrapper.findComponent({ name: 'ElSelect' })
+  const option = wrapper.findAllComponents({ name: 'ElOption' })[index]
+  select.vm.$emit('update:modelValue', option.props('value'))
+  select.vm.$emit('change', option.props('value'))
+  return flushPromises()
+}
+
 function findDrawer(wrapper, title) {
   return wrapper.findAll('.el-drawer').find((item) => item.text().includes(title))
 }
@@ -49,11 +57,33 @@ async function generateFinalOpinionForTask(wrapper) {
 }
 
 describe('MdtView 会诊室', () => {
+  it('渲染视频会诊区与附件入口', async () => {
+    const wrapper = mountView()
+    await flushPromises()
+
+    expect(wrapper.find('.mdt-video').exists()).toBe(true)
+    expect(wrapper.text()).toContain('视频会诊')
+    expect(wrapper.text()).toContain('已连接（模拟）')
+    expect(wrapper.findAll('.mdt-video-thumb').length).toBeGreaterThan(0)
+    expect(wrapper.findAll('.mdt-video__controls button')).toHaveLength(4)
+    expect(wrapper.findAll('.attach-btn')).toHaveLength(2)
+
+    await wrapper.get('[aria-label="关闭麦克风"]').trigger('click')
+    expect(wrapper.get('[aria-label="打开麦克风"]').exists()).toBe(true)
+
+    await wrapper
+      .findAll('.mdt-video__controls button')
+      .find((item) => item.text() === '结束会议')
+      .trigger('click')
+    expect(wrapper.text()).toContain('视频会议已结束')
+  })
+
   it('渲染任务列表、讨论消息、患者信息与参与医生', async () => {
     const wrapper = mountView()
     await flushPromises()
 
-    expect(wrapper.findAll('.mdt-task')).toHaveLength(2)
+    expect(wrapper.find('.mdt-taskbar').exists()).toBe(true)
+    expect(wrapper.findAllComponents({ name: 'ElOption' })).toHaveLength(2)
     expect(wrapper.find('.mdt-chat__topic, .mdt-chat__title h2').text()).toContain(
       '反复胸痛伴气短',
     )
@@ -76,7 +106,7 @@ describe('MdtView 会诊室', () => {
     const wrapper = mountView()
     await flushPromises()
 
-    await wrapper.findAll('.mdt-task')[1].trigger('click')
+    await selectTask(wrapper, 1)
     await flushPromises()
 
     expect(wrapper.text()).toContain('慢性肾脏病合并高血压的用药调整')
@@ -129,7 +159,7 @@ describe('MdtView 会诊室', () => {
     const wrapper = mountView()
     await flushPromises()
 
-    await wrapper.findAll('.mdt-task')[1].trigger('click')
+    await selectTask(wrapper, 1)
     await flushPromises()
 
     expect(wrapper.findAll('.agent-item')).toHaveLength(2)
@@ -219,7 +249,7 @@ describe('MdtView 会诊室', () => {
     expect(wrapper.findAll('.mdt-stage--pending')).toHaveLength(2)
     expect(wrapper.find('.mdt-stage--active').text()).toContain('多方讨论与互动')
 
-    await wrapper.findAll('.mdt-task')[1].trigger('click')
+    await selectTask(wrapper, 1)
     await flushPromises()
 
     expect(wrapper.findAll('.mdt-stage--done')).toHaveLength(5)
@@ -295,7 +325,7 @@ describe('MdtView 会诊室', () => {
     const wrapper = mountView()
     await flushPromises()
 
-    await wrapper.findAll('.mdt-task')[1].trigger('click')
+    await selectTask(wrapper, 1)
     await flushPromises()
     await wrapper.find('.mdt-summary-trigger').trigger('click')
     await flushPromises()
@@ -464,7 +494,7 @@ describe('MdtView 会诊室', () => {
     const wrapper = mountView()
     await flushPromises()
 
-    await wrapper.findAll('.mdt-task')[1].trigger('click')
+    await selectTask(wrapper, 1)
     await flushPromises()
 
     expect(wrapper.find('.ai-workflow').exists()).toBe(false)
@@ -537,7 +567,7 @@ describe('MdtView 会诊室', () => {
     const wrapper = mountView()
     await flushPromises()
 
-    await wrapper.find('.mdt-create-btn').trigger('click')
+    await wrapper.find('.mdt-taskbar__create').trigger('click')
     await flushPromises()
 
     const submit = wrapper
@@ -548,7 +578,7 @@ describe('MdtView 会诊室', () => {
     await flushPromises()
     expect(wrapper.text()).toContain('请选择患者')
 
-    const selects = wrapper.findAllComponents({ name: 'ElSelect' })
+    const selects = wrapper.find('.el-dialog').findAllComponents({ name: 'ElSelect' })
     expect(selects.length).toBeGreaterThanOrEqual(2)
     selects[0].vm.$emit('update:modelValue', 'P20260003')
     selects[1].vm.$emit('update:modelValue', ['D02', 'D03'])
@@ -566,8 +596,7 @@ describe('MdtView 会诊室', () => {
     await flushPromises()
     await flushPromises()
 
-    expect(wrapper.findAll('.mdt-task')).toHaveLength(3)
-    expect(wrapper.findAll('.mdt-task')[0].text()).toContain('王建国')
+    expect(wrapper.find('.mdt-taskbar').text()).toContain('王建国')
     expect(wrapper.findAll('.mdt-msg')).toHaveLength(1)
     expect(wrapper.text()).toContain('发起会诊：明确血糖控制目标与随访计划')
     expect(wrapper.text()).toContain('糖尿病随访方案讨论')
@@ -608,7 +637,7 @@ describe('MdtView 会诊室', () => {
     expect(wrapper.find('.mdt-composer__send').attributes('disabled')).toBeDefined()
     expect(wrapper.findAll('.mdt-msg__reply')).toHaveLength(0)
     expect(wrapper.find('.mdt-end').exists()).toBe(false)
-    expect(wrapper.findAll('.mdt-task')[0].text()).toContain('已完成')
+    expect(wrapper.find('.mdt-chat__status').text()).toContain('已完成')
     expect(wrapper.text()).toContain('结束于')
 
     confirmSpy.mockRestore()
@@ -698,7 +727,7 @@ describe('MdtView 会诊室', () => {
     const wrapper = mountView()
     await flushPromises()
 
-    await wrapper.findAll('.mdt-task')[1].trigger('click')
+    await selectTask(wrapper, 1)
     await flushPromises()
 
     const confirmSpy = vi.spyOn(ElMessageBox, 'confirm')
@@ -707,8 +736,8 @@ describe('MdtView 会诊室', () => {
     await flushPromises()
 
     expect(confirmSpy).not.toHaveBeenCalled()
-    expect(wrapper.findAll('.mdt-task')[1].text()).toContain('已完成')
-    expect(wrapper.findAll('.mdt-task')[1].text()).not.toContain('已归档')
+    expect(wrapper.find('.mdt-chat__status').text()).toContain('已完成')
+    expect(wrapper.find('.mdt-chat__status').text()).not.toContain('已归档')
 
     confirmSpy.mockRestore()
   })
@@ -717,7 +746,7 @@ describe('MdtView 会诊室', () => {
     const wrapper = mountView()
     await flushPromises()
 
-    await wrapper.findAll('.mdt-task')[1].trigger('click')
+    await selectTask(wrapper, 1)
     await flushPromises()
 
     await wrapper.find('.mdt-final-trigger').trigger('click')
@@ -756,7 +785,7 @@ describe('MdtView 会诊室', () => {
     await flushPromises()
 
     expect(confirmSpy).toHaveBeenCalledTimes(2)
-    expect(wrapper.findAll('.mdt-task')[1].text()).toContain('已归档')
+    expect(wrapper.find('.mdt-chat__status').text()).toContain('已归档')
     expect(wrapper.text()).toContain('归档于')
     expect(wrapper.text()).toContain('会诊已归档，仅可查看完整历史记录')
     expect(wrapper.find('.mdt-archive').exists()).toBe(false)
@@ -775,9 +804,9 @@ describe('MdtView 会诊室', () => {
 
     await drawer.findAll('button').find((item) => item.text() === '关闭').trigger('click')
     await flushPromises()
-    await wrapper.findAll('.mdt-task')[0].trigger('click')
+    await selectTask(wrapper, 0)
     await flushPromises()
-    await wrapper.findAll('.mdt-task')[1].trigger('click')
+    await selectTask(wrapper, 1)
     await flushPromises()
 
     expect(wrapper.text()).toContain('已归档')
