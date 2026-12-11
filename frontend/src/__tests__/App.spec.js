@@ -65,12 +65,12 @@ describe('App', () => {
     const { wrapper } = await mountApp('doctor')
     const labels = wrapper.findAll('.el-menu-item').map((item) => item.text())
 
-    expect(labels).toEqual(['工作台', '患者管理', 'AI 辅助会诊', '会诊报告', '会诊记录', '个人中心'])
+    expect(labels).toEqual(['工作台', '患者管理', 'AI 辅助会诊', '报告审核', '会诊记录', '个人中心'])
   })
 
   it('renders role-specific menus from the authenticated user', async () => {
     const patient = await mountApp('patient')
-    expect(patient.wrapper.findAll('.el-menu-item')).toHaveLength(5)
+    expect(patient.wrapper.findAll('.el-menu-item')).toHaveLength(7)
     expect(patient.wrapper.text()).toContain('我的病例')
     patient.wrapper.unmount()
 
@@ -124,7 +124,7 @@ describe('App', () => {
     })
     await flushPromises()
 
-    expect(wrapper.text()).toContain('患者总数')
+    expect(wrapper.text()).toContain('我的患者')
   })
 
   it('toggles the theme from the header toolbar', async () => {

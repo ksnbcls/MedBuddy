@@ -1,15 +1,19 @@
 import { describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
+import { createPinia, setActivePinia } from 'pinia'
 import { ElMessageBox } from 'element-plus'
 import ElementPlus from 'element-plus'
 import * as ElementPlusIconsVue from '@element-plus/icons-vue'
 
 import MdtView from '../views/doctor/MdtView.vue'
+import { useMdtStore } from '../stores/mdt'
 
 function mountView() {
+  const pinia = createPinia()
+  setActivePinia(pinia)
   return mount(MdtView, {
     global: {
-      plugins: [ElementPlus],
+      plugins: [pinia, ElementPlus],
       components: { ...ElementPlusIconsVue },
     },
   })
@@ -563,6 +567,97 @@ describe('MdtView 会诊室', () => {
     expect(wrapper.find('.mdt-composer__reply').exists()).toBe(false)
   })
 
+  it('展示患者公开消息与补充资料，并支持医生公开回复', async () => {
+    const wrapper = mountView()
+    await flushPromises()
+    const store = useMdtStore()
+
+    store.sendPatientMessage('MDT-20261207-01', 'P20260001', '最近活动后仍有些胸闷。')
+    store.addPatientSupplement('MDT-20261207-01', 'P20260001', {
+      symptoms: '活动后胸闷，休息后缓解。',
+      change: '近两天发作次数减少。',
+      attachmentName: '血压记录.pdf',
+    })
+    await flushPromises()
+
+    await wrapper.find('.patient-comm-btn').trigger('click')
+    await flushPromises()
+    const drawer = wrapper
+      .findAll('.el-drawer')
+      .find((item) => item.text().includes('患者沟通'))
+    expect(drawer.text()).toContain('最近活动后仍有些胸闷')
+    expect(drawer.text()).toContain('患者')
+
+    await wrapper
+      .findAll('.comm-tab')
+      .find((item) => item.text().includes('补充资料'))
+      .trigger('click')
+    await flushPromises()
+    expect(drawer.text()).toContain('活动后胸闷，休息后缓解')
+    expect(drawer.text()).toContain('近两天发作次数减少')
+    expect(drawer.text()).toContain('血压记录.pdf')
+
+    await wrapper
+      .findAll('.comm-tab')
+      .find((item) => item.text().includes('患者交流'))
+      .trigger('click')
+    await wrapper.find('.comm-reply textarea').setValue('请继续记录血压，如胸闷加重及时告知。')
+    await wrapper.find('.comm-reply button').trigger('click')
+    await flushPromises()
+
+    const patientVisible = store.getPublicMessages('MDT-20261207-01', 'P20260001')
+    expect(patientVisible.some((item) => item.content.includes('请继续记录血压'))).toBe(true)
+    expect(
+      patientVisible.find((item) => item.content.includes('请继续记录血压'))?.messageType,
+    ).toBe('doctor_public')
+  })
+
+  it('患者补充资料按会诊任务隔离，无资料时展示空状态', async () => {
+    const wrapper = mountView()
+    await flushPromises()
+    const store = useMdtStore()
+
+    store.addPatientSupplement('MDT-20261207-02', 'P20260005', {
+      symptoms: '双下肢水肿。',
+    })
+    await flushPromises()
+
+    await wrapper.find('.patient-comm-btn').trigger('click')
+    await wrapper
+      .findAll('.comm-tab')
+      .find((item) => item.text().includes('补充资料'))
+      .trigger('click')
+    await flushPromises()
+
+    expect(wrapper.find('.el-drawer').text()).not.toContain('双下肢水肿')
+    expect(
+      wrapper
+        .findAll('.el-drawer')
+        .find((item) => item.text().includes('患者沟通'))
+        .text(),
+    ).toContain('暂未提交补充资料')
+  })
+
+  it('展示患者参与状态并同步患者的拒绝原因', async () => {
+    const wrapper = mountView()
+    await flushPromises()
+
+    expect(wrapper.text()).toContain('患者已接受')
+
+    const store = useMdtStore()
+    const task = store.getTask('MDT-20261207-01')
+    store.setParticipation(task.id, 'declined')
+    task.declineReason = '时间冲突，无法参加'
+    await flushPromises()
+
+    expect(wrapper.text()).toContain('患者已拒绝')
+    expect(wrapper.text()).toContain('拒绝原因：时间冲突，无法参加')
+
+    store.setParticipation(task.id, 'joined')
+    await flushPromises()
+    expect(wrapper.text()).toContain('患者已进入会诊室')
+  })
+
   it('发起会诊：选择患者与医生后创建新任务并自动切换', async () => {
     const wrapper = mountView()
     await flushPromises()
@@ -590,6 +685,9 @@ describe('MdtView 会诊室', () => {
     await wrapper
       .find('textarea[placeholder="请简要描述主诉、现病史与检查结果"]')
       .setValue('患者血糖控制欠佳，需讨论下一步检查与用药方案。')
+    await wrapper
+      .find('input[placeholder="例如：2026-12-20 15:00"]')
+      .setValue('2026-12-20 15:00')
     await flushPromises()
 
     await submit.trigger('click')
@@ -598,6 +696,10 @@ describe('MdtView 会诊室', () => {
 
     expect(wrapper.find('.mdt-taskbar').text()).toContain('王建国')
     expect(wrapper.findAll('.mdt-msg')).toHaveLength(1)
+    const created = useMdtStore()
+      .tasks.find((item) => item.topic === '糖尿病随访方案讨论')
+    expect(created?.participation).toBe('invited')
+    expect(created?.scheduledAt).toBe('2026-12-20 15:00')
     expect(wrapper.text()).toContain('发起会诊：明确血糖控制目标与随访计划')
     expect(wrapper.text()).toContain('糖尿病随访方案讨论')
     expect(wrapper.findAll('.doctor-item')).toHaveLength(3)

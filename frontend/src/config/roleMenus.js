@@ -40,15 +40,17 @@ export const roleMenus = {
   patient: [
     { title: '首页', path: '/home', icon: 'HomeFilled' },
     { title: 'AI 问诊', path: '/consultation', icon: 'ChatDotRound' },
+    { title: '会诊中心', path: '/mdt-center', icon: 'ChatLineSquare' },
     { title: '我的病例', path: '/my-cases', icon: 'FolderOpened' },
     { title: '我的报告', path: '/reports', icon: 'Document' },
+    { title: '我的医生', path: '/my-doctors', icon: 'UserFilled' },
     { title: '个人中心', path: '/profile', icon: 'User' },
   ],
   doctor: [
     { title: '工作台', path: '/dashboard', icon: 'Odometer' },
     { title: '患者管理', path: '/patients', icon: 'UserFilled' },
     { title: 'AI 辅助会诊', path: '/mdt', icon: 'ChatLineSquare' },
-    { title: '会诊报告', path: '/report-review', icon: 'DocumentChecked' },
+    { title: '报告审核', path: '/report-review', icon: 'DocumentChecked' },
     { title: '会诊记录', path: '/mdt-records', icon: 'Tickets' },
     { title: '个人中心', path: '/profile', icon: 'User' },
   ],

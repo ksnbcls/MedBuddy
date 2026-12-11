@@ -1,173 +1,468 @@
 <script setup>
-import { computed, ref, watch } from 'vue'
-import StatusTag from '@/components/common/StatusTag.vue'
-import { getPatientById } from '@/mock/doctor/patients'
+import { computed, reactive, ref, watch } from 'vue'
+import { ElMessage, ElMessageBox } from 'element-plus'
+import { patients } from '@/mock/doctor/patients'
+import { useReportsStore } from '@/stores/reports'
 
 const props = defineProps({
-  modelValue: {
-    type: Boolean,
-    default: false,
-  },
-  report: {
-    type: Object,
-    default: null,
-  },
+  modelValue: { type: Boolean, default: false },
+  reportId: { type: String, default: '' },
+  doctorId: { type: String, default: 'D01' },
+  doctorName: { type: String, default: '王医生' },
 })
 
-const emit = defineEmits(['update:modelValue', 'review'])
-
-const opinion = ref('')
-const opinionError = ref('')
+const emit = defineEmits(['update:modelValue'])
+const reportsStore = useReportsStore()
 
 const visible = computed({
   get: () => props.modelValue,
   set: (value) => emit('update:modelValue', value),
 })
 
+const report = computed(() =>
+  reportsStore.getReportForDoctor(props.reportId, props.doctorId),
+)
 const patient = computed(() =>
-  props.report ? getPatientById(props.report.patientId) : null,
+  report.value ? patients.find((item) => item.id === report.value.patientId) : null,
+)
+const isMine = computed(() => report.value?.reviewerId === props.doctorId)
+const canClaim = computed(
+  () => report.value?.status === 'pending_review' && !report.value.reviewerId,
+)
+const canEdit = computed(
+  () => isMine.value && ['returned', 'reviewing'].includes(report.value?.status),
 )
 
-const isPending = computed(() => props.report?.status === '待审核')
+const statusMeta = {
+  pending_review: { label: '待审核', type: 'warning' },
+  reviewing: { label: '审核中', type: 'primary' },
+  approved: { label: '已通过待签发', type: 'success' },
+  returned: { label: '已退回', type: 'danger' },
+  published: { label: '已发布', type: 'info' },
+}
+
+const actionLabels = {
+  created: '创建草稿',
+  edited: '编辑正文',
+  started_review: '开始审核',
+  approved: '审核通过',
+  returned: '退回修改',
+  resubmitted: '重新提交',
+  published: '签发发布',
+  claimed: '认领报告',
+}
+
+const editMode = ref(false)
+const reviewComment = ref('')
+const editForm = reactive({
+  summary: '',
+  sections: [],
+  adviceText: '',
+  conclusion: '',
+  followUpText: '',
+})
+
+function initEditForm() {
+  if (!report.value) return
+  editForm.summary = report.value.content.summary
+  editForm.sections = report.value.content.sections.map((section) => ({
+    key: section.key,
+    title: section.title,
+    itemsText: section.items.join('\n'),
+  }))
+  editForm.adviceText = report.value.content.advice.join('\n')
+  editForm.conclusion = report.value.content.conclusion
+  editForm.followUpText = report.value.content.followUp.join('\n')
+}
+
+function resetState() {
+  editMode.value = false
+  reviewComment.value = ''
+  initEditForm()
+}
 
 watch(
-  () => props.report?.id,
+  () => [props.modelValue, props.reportId, report.value?.version],
   () => {
-    opinion.value = ''
-    opinionError.value = ''
+    if (props.modelValue) resetState()
   },
+  { immediate: true },
 )
 
-function submitReview(status) {
-  if (!props.report || props.report.status !== '待审核') return
+function startEdit() {
+  initEditForm()
+  editMode.value = true
+}
 
-  if (!opinion.value.trim()) {
-    opinionError.value = '请填写审核意见后再提交'
+function addSection() {
+  editForm.sections.push({
+    key: `section-${Date.now()}`,
+    title: '',
+    itemsText: '',
+  })
+}
+
+function removeSection(index) {
+  editForm.sections.splice(index, 1)
+}
+
+function splitLines(value) {
+  return value
+    .split('\n')
+    .map((item) => item.trim())
+    .filter(Boolean)
+}
+
+function saveEdit() {
+  if (!report.value) return
+  const sections = editForm.sections.map((section) => ({
+    key: section.key,
+    title: section.title.trim(),
+    items: splitLines(section.itemsText),
+  }))
+  const ok = reportsStore.editReport(
+    report.value.reportId,
+    {
+      summary: editForm.summary.trim(),
+      sections,
+      advice: splitLines(editForm.adviceText),
+      conclusion: editForm.conclusion.trim(),
+      followUp: splitLines(editForm.followUpText),
+    },
+    { actorId: props.doctorId, actorName: props.doctorName },
+  )
+  if (ok) {
+    editMode.value = false
+    ElMessage.success(`报告已保存，当前版本 v${report.value.version}`)
+  } else {
+    ElMessage.error('当前状态不允许编辑报告')
+  }
+}
+
+async function claimReport() {
+  if (!report.value) return
+  const ok = reportsStore.claimReport(report.value.reportId, {
+    actorId: props.doctorId,
+    actorName: props.doctorName,
+  })
+  if (ok) ElMessage.success('报告已认领，请开始审核')
+  else ElMessage.error('认领失败，该报告可能已被其他医生认领')
+}
+
+function startReview() {
+  if (!report.value) return
+  const ok = reportsStore.startReview(report.value.reportId, {
+    actorId: props.doctorId,
+    actorName: props.doctorName,
+  })
+  if (ok) ElMessage.success('已开始审核')
+  else ElMessage.error('当前报告状态不允许开始审核')
+}
+
+async function approve() {
+  if (!report.value) return
+  try {
+    await ElMessageBox.confirm('审核通过后仍需正式签发，患者暂时无法查看。', '审核通过', {
+      confirmButtonText: '通过审核',
+      cancelButtonText: '取消',
+      type: 'info',
+    })
+  } catch {
     return
   }
 
-  opinionError.value = ''
-  emit('review', {
-    id: props.report.id,
-    status,
-    opinion: opinion.value.trim(),
+  const ok = reportsStore.approveReport(report.value.reportId, {
+    actorId: props.doctorId,
+    actorName: props.doctorName,
+    comment: reviewComment.value.trim(),
   })
+  if (ok) ElMessage.success('审核已通过，请完成正式签发')
+  else ElMessage.error('审核失败，请确认当前状态与负责医生')
+}
+
+async function returnForRevision() {
+  if (!report.value) return
+  try {
+    const result = await ElMessageBox.prompt('请填写退回原因，患者不会看到此内容。', '退回修改', {
+      confirmButtonText: '确认退回',
+      cancelButtonText: '取消',
+      inputPlaceholder: '例如：需要补充检查依据',
+      inputValidator: (value) => Boolean(value?.trim()) || '退回原因不能为空',
+    })
+    const ok = reportsStore.returnReport(report.value.reportId, {
+      actorId: props.doctorId,
+      actorName: props.doctorName,
+      comment: result.value.trim(),
+    })
+    if (ok) ElMessage.success('报告已退回修改')
+  } catch {
+    // 取消
+  }
+}
+
+async function resubmit() {
+  if (!report.value) return
+  const ok = reportsStore.resubmitReport(report.value.reportId, {
+    actorId: props.doctorId,
+    actorName: props.doctorName,
+  })
+  if (ok) ElMessage.success('报告已重新提交审核')
+  else ElMessage.error('当前状态不允许重新提交')
+}
+
+async function publish() {
+  if (!report.value) return
+  try {
+    await ElMessageBox.confirm(
+      '签发后报告将对患者正式发布，且内容转为只读。',
+      '签发发布',
+      { confirmButtonText: '签发发布', cancelButtonText: '取消', type: 'warning' },
+    )
+  } catch {
+    return
+  }
+
+  const ok = reportsStore.publishReport(report.value.reportId, {
+    actorId: props.doctorId,
+    actorName: props.doctorName,
+  })
+  if (ok) ElMessage.success('报告已签发发布')
+  else ElMessage.error('仅审核通过的报告可以签发')
+}
+
+function formatType(type) {
+  return type === 'ai_consultation' ? 'AI 问诊报告' : 'MDT 会诊报告'
+}
+
+function statusLabel(status) {
+  return statusMeta[status]?.label ?? status
+}
+
+function statusType(status) {
+  return statusMeta[status]?.type ?? 'info'
+}
+
+function actionLabel(action) {
+  return actionLabels[action] ?? action
 }
 </script>
 
 <template>
-  <el-drawer v-model="visible" class="report-drawer" size="760px" :append-to-body="false">
+  <el-drawer v-model="visible" class="report-review-drawer" size="780px" :append-to-body="false">
     <template #header>
       <div v-if="report" class="drawer-head">
         <div class="drawer-head__main">
-          <h2 class="drawer-head__name">{{ report.name }}</h2>
-          <span class="drawer-head__meta">
-            {{ report.id }} · 会诊任务 {{ report.mdtId }} · {{ report.department }}
+          <h2>{{ report.title }}</h2>
+          <span>
+            {{ report.reportId }} · {{ formatType(report.reportType) }} · v{{ report.version }}
           </span>
         </div>
-        <StatusTag :status="report.status" />
+        <el-tag :type="statusType(report.status)" effect="plain" round>
+          {{ statusLabel(report.status) }}
+        </el-tag>
       </div>
     </template>
 
     <div v-if="report" class="drawer-body">
-      <section class="report-section">
-        <h3 class="report-section__title">患者基本信息</h3>
-        <el-descriptions v-if="patient" :column="2" border>
-          <el-descriptions-item label="姓名">{{ patient.name }}</el-descriptions-item>
-          <el-descriptions-item label="患者编号">{{ patient.id }}</el-descriptions-item>
-          <el-descriptions-item label="性别">{{ patient.gender }}</el-descriptions-item>
-          <el-descriptions-item label="年龄">{{ patient.age }} 岁</el-descriptions-item>
-          <el-descriptions-item label="患者状态">
-            <StatusTag :status="patient.status" />
-          </el-descriptions-item>
-          <el-descriptions-item label="联系电话">{{ patient.phone }}</el-descriptions-item>
-        </el-descriptions>
-        <p v-else class="report-text">未找到关联的患者信息。</p>
-      </section>
-
-      <section class="report-section">
-        <h3 class="report-section__title">主诉及会诊摘要</h3>
-        <p class="report-text"><span class="report-text__label">主诉：</span>{{ report.chiefComplaint }}</p>
-        <p class="report-text"><span class="report-text__label">会诊摘要：</span>{{ report.caseSummary }}</p>
-      </section>
-
-      <section class="report-section">
-        <h3 class="report-section__title">参与专家</h3>
-        <div class="tag-row">
-          <el-tag v-for="item in report.participants" :key="item" size="small" effect="plain" round>
-            {{ item }}
-          </el-tag>
+      <section>
+        <h3>基本信息</h3>
+        <div class="info-grid">
+          <div class="info-item">
+            <span>报告编号</span>
+            <strong>{{ report.reportId }}</strong>
+          </div>
+          <div class="info-item">
+            <span>报告类型</span>
+            <strong>{{ formatType(report.reportType) }}</strong>
+          </div>
+          <div class="info-item">
+            <span>患者</span>
+            <strong>{{ patient?.name || report.patientId }}</strong>
+          </div>
+          <div class="info-item">
+            <span>患者编号</span>
+            <strong>{{ report.patientId }}</strong>
+          </div>
+          <div class="info-item">
+            <span>来源记录</span>
+            <strong>{{ report.sourceId }}</strong>
+          </div>
+          <div v-if="report.reportType === 'mdt_consultation'" class="info-item">
+            <span>会诊科室</span>
+            <strong>{{ report.department || '多学科会诊' }}</strong>
+          </div>
+          <div v-if="report.reportType === 'mdt_consultation'" class="info-item">
+            <span>参与医生</span>
+            <strong>{{ (report.participants || []).join('、') || '—' }}</strong>
+          </div>
+          <div class="info-item">
+            <span>创建时间</span>
+            <strong>{{ report.createdAt }}</strong>
+          </div>
+          <div class="info-item">
+            <span>负责审核医生</span>
+            <strong>{{ report.reviewerId || '公共队列（未认领）' }}</strong>
+          </div>
+          <div class="info-item">
+            <span>当前状态</span>
+            <el-tag :type="statusType(report.status)" size="small" effect="plain" round>
+              {{ statusLabel(report.status) }}
+            </el-tag>
+          </div>
         </div>
       </section>
 
-      <section class="report-section">
-        <h3 class="report-section__title">专科智能体意见</h3>
-        <div class="ai-list">
-          <article v-for="item in report.specialistOpinions" :key="item.agent" class="ai-item">
-            <header class="ai-item__head">
-              <span class="ai-item__agent">{{ item.agent }}</span>
-              <el-tag size="small" effect="plain" round>AI 辅助意见</el-tag>
-            </header>
-            <p class="ai-item__opinion">{{ item.opinion }}</p>
-          </article>
+      <section>
+        <div class="section-head">
+          <h3>报告内容</h3>
+          <el-button
+            v-if="canEdit && !editMode"
+            size="small"
+            type="primary"
+            plain
+            @click="startEdit"
+          >
+            编辑报告
+          </el-button>
         </div>
-      </section>
 
-      <section class="report-section">
-        <h3 class="report-section__title">医生讨论要点</h3>
-        <ul class="discussion-list">
-          <li v-for="item in report.doctorDiscussion" :key="item">{{ item }}</li>
-        </ul>
-      </section>
+        <template v-if="editMode">
+          <div class="edit-form">
+            <label>
+              <span>总结</span>
+              <el-input v-model="editForm.summary" type="textarea" :rows="3" maxlength="500" />
+            </label>
 
-      <section class="report-section">
-        <h3 class="report-section__title">综合会诊结论</h3>
-        <p class="report-text">{{ report.conclusion }}</p>
-      </section>
+            <div v-for="(section, index) in editForm.sections" :key="section.key" class="edit-section">
+              <label>
+                <span>章节标题</span>
+                <el-input v-model="section.title" maxlength="40" />
+              </label>
+              <label>
+                <span>章节内容（每行一条）</span>
+                <el-input v-model="section.itemsText" type="textarea" :rows="3" />
+              </label>
+              <el-button size="small" type="danger" text @click="removeSection(index)">
+                删除章节
+              </el-button>
+            </div>
+            <el-button size="small" @click="addSection">添加章节</el-button>
 
-      <section class="report-section">
-        <h3 class="report-section__title">风险提示</h3>
-        <ul class="discussion-list">
-          <li v-for="item in report.risks" :key="item">{{ item }}</li>
-        </ul>
-      </section>
+            <label>
+              <span>建议（每行一条）</span>
+              <el-input v-model="editForm.adviceText" type="textarea" :rows="3" />
+            </label>
+            <label>
+              <span>结论</span>
+              <el-input v-model="editForm.conclusion" type="textarea" :rows="3" />
+            </label>
+            <label>
+              <span>随访计划（每行一条）</span>
+              <el-input v-model="editForm.followUpText" type="textarea" :rows="3" />
+            </label>
 
-      <section class="report-section">
-        <h3 class="report-section__title">随访建议</h3>
-        <ul class="discussion-list">
-          <li v-for="item in report.followUp" :key="item">{{ item }}</li>
-        </ul>
-      </section>
-
-      <section class="report-section review">
-        <h3 class="report-section__title">审核意见</h3>
-
-        <template v-if="isPending">
-          <el-input
-            v-model="opinion"
-            type="textarea"
-            :rows="3"
-            maxlength="200"
-            show-word-limit
-            placeholder="请填写审核意见（必填）"
-          />
-          <p v-if="opinionError" class="review__error">{{ opinionError }}</p>
-
-          <div class="review__actions">
-            <el-button type="success" @click="submitReview('已通过')">审核通过</el-button>
-            <el-button type="danger" @click="submitReview('已驳回')">审核驳回</el-button>
+            <div class="edit-actions">
+              <el-button @click="editMode = false">取消</el-button>
+              <el-button type="primary" @click="saveEdit">保存修改</el-button>
+            </div>
           </div>
         </template>
 
         <template v-else>
-          <p class="review__done">
-            该报告已完成审核（{{ report.reviewedAt }}），不可重复审核。
-          </p>
-          <p class="review__opinion">{{ report.reviewOpinion }}</p>
+          <div class="content-block">
+            <h4>总结</h4>
+            <p>{{ report.content.summary }}</p>
+          </div>
+          <div v-for="section in report.content.sections" :key="section.key" class="content-block">
+            <h4>{{ section.title }}</h4>
+            <ul>
+              <li v-for="item in section.items" :key="item">{{ item }}</li>
+            </ul>
+          </div>
+          <div v-if="report.content.advice.length" class="content-block">
+            <h4>建议</h4>
+            <ul>
+              <li v-for="item in report.content.advice" :key="item">{{ item }}</li>
+            </ul>
+          </div>
+          <div class="content-block">
+            <h4>结论</h4>
+            <p>{{ report.content.conclusion }}</p>
+          </div>
+          <div v-if="report.content.followUp.length" class="content-block">
+            <h4>随访计划</h4>
+            <ul>
+              <li v-for="item in report.content.followUp" :key="item">{{ item }}</li>
+            </ul>
+          </div>
         </template>
       </section>
 
-      <p class="drawer-note">以上报告、AI 意见与审核记录均为虚构演示数据。</p>
+      <section>
+        <h3>版本与操作历史</h3>
+        <ul class="history-list">
+          <li v-for="(item, index) in report.history.slice().reverse()" :key="`${item.at}-${index}`">
+            <span class="history-dot"></span>
+            <div>
+              <p class="history-title">
+                {{ actionLabel(item.action) }}
+                <small>v{{ item.version }}</small>
+              </p>
+              <p class="history-meta">
+                {{ item.actorName || item.actorId || '系统' }} · {{ item.at }}
+              </p>
+              <p v-if="item.comment" class="history-comment">{{ item.comment }}</p>
+            </div>
+          </li>
+        </ul>
+      </section>
+
+      <section v-if="report.status === 'reviewing' && isMine" class="review-comment">
+        <h3>审核意见</h3>
+        <el-input
+          v-model="reviewComment"
+          type="textarea"
+          :rows="3"
+          maxlength="300"
+          placeholder="填写审核意见（通过时可选，退回原因必须填写）"
+        />
+      </section>
+
+      <div class="drawer-actions">
+        <template v-if="canClaim">
+          <el-button type="primary" @click="claimReport">认领报告</el-button>
+        </template>
+        <template v-else-if="isMine">
+          <el-button
+            v-if="report.status === 'pending_review'"
+            type="primary"
+            @click="startReview"
+          >
+            开始审核
+          </el-button>
+          <template v-if="report.status === 'reviewing'">
+            <el-button @click="returnForRevision">退回修改</el-button>
+            <el-button type="success" @click="approve">审核通过</el-button>
+          </template>
+          <template v-if="report.status === 'returned'">
+            <el-button type="primary" @click="resubmit">重新提交审核</el-button>
+          </template>
+          <el-button
+            v-if="report.status === 'approved'"
+            type="success"
+            @click="publish"
+          >
+            签发发布
+          </el-button>
+        </template>
+        <span v-if="report.status === 'published'" class="readonly-note">
+          报告已发布，内容只读。
+        </span>
+      </div>
+
+      <p v-if="report.status === 'published'" class="published-note">
+        签发时间：{{ report.publishedAt }} · 审核医生：{{ report.reviewerId }}
+      </p>
     </div>
   </el-drawer>
 </template>
@@ -180,20 +475,16 @@ function submitReview(status) {
   justify-content: space-between;
 }
 
-.drawer-head__main {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  min-width: 0;
-}
-
-.drawer-head__name {
+.drawer-head__main h2 {
+  margin: 0;
   font-size: 17px;
   font-weight: 600;
   color: var(--mb-text);
 }
 
-.drawer-head__meta {
+.drawer-head__main span {
+  display: block;
+  margin-top: 4px;
   font-size: 12px;
   color: var(--mb-text-muted);
 }
@@ -204,124 +495,176 @@ function submitReview(status) {
   gap: 18px;
 }
 
-.report-section__title {
+h3 {
   margin: 0 0 8px;
   font-size: 14px;
   font-weight: 600;
   color: var(--mb-text);
 }
 
-.report-text {
-  margin: 0 0 6px;
-  font-size: 13px;
-  line-height: 1.75;
-  color: var(--mb-text-secondary);
+.info-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px 24px;
 }
 
-.report-text__label {
-  color: var(--mb-text);
-  font-weight: 500;
-}
-
-.ai-list {
+.info-item {
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 4px;
+  align-items: flex-start;
 }
 
-.ai-item {
-  padding: 12px 14px;
+.info-item span {
+  font-size: 12px;
+  color: var(--mb-text-muted);
+}
+
+.info-item strong {
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--mb-text);
+}
+
+.section-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.content-block {
+  padding: 10px 12px;
+  margin-top: 8px;
   background-color: var(--mb-surface-muted);
-  border: 1px solid var(--mb-border);
   border-radius: var(--mb-radius-control);
 }
 
-.ai-item__head {
-  display: flex;
-  gap: 8px;
-  align-items: center;
-  justify-content: space-between;
-  margin-bottom: 6px;
-}
-
-.ai-item__agent {
-  font-size: 13px;
+.content-block h4 {
+  margin: 0 0 6px;
+  font-size: 12px;
   font-weight: 600;
   color: var(--mb-accent);
 }
 
-.ai-item__opinion {
+.content-block p,
+.content-block ul {
   margin: 0;
-  font-size: 13px;
-  line-height: 1.7;
-  color: var(--mb-text-secondary);
-}
-
-.evidence-list {
-  margin: 0;
-  padding-left: 18px;
+  padding-left: 16px;
   font-size: 13px;
   line-height: 1.8;
   color: var(--mb-text-secondary);
-  list-style: decimal;
 }
 
-.tag-row {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
+.content-block p {
+  padding-left: 0;
 }
 
-.discussion-list {
+.edit-form {
   display: flex;
   flex-direction: column;
-  gap: 6px;
-  margin: 0;
-  padding-left: 18px;
-  font-size: 13px;
-  line-height: 1.8;
-  color: var(--mb-text-secondary);
-  list-style: disc;
+  gap: 12px;
 }
 
-.review {
-  padding-top: 16px;
-  border-top: 1px solid var(--mb-border);
-}
-
-.review__error {
-  margin: 6px 0 0;
-  font-size: 12px;
-  color: var(--el-color-danger);
-}
-
-.review__actions {
+.edit-form label,
+.edit-section label {
   display: flex;
-  gap: 10px;
-  margin-top: 14px;
+  flex-direction: column;
+  gap: 5px;
+  font-size: 12px;
+  color: var(--mb-text-secondary);
 }
 
-.review__done {
-  margin: 0 0 8px;
-  font-size: 13px;
-  color: var(--mb-text-muted);
-}
-
-.review__opinion {
-  margin: 0;
-  padding: 12px 14px;
-  font-size: 13px;
-  line-height: 1.7;
-  color: var(--mb-text);
+.edit-section {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px;
   background-color: var(--mb-surface-muted);
   border-radius: var(--mb-radius-control);
 }
 
-.drawer-note {
+.edit-actions {
+  display: flex;
+  gap: 8px;
+  justify-content: flex-end;
+}
+
+.history-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 0;
   margin: 0;
-  padding-top: 12px;
+  list-style: none;
+}
+
+.history-list li {
+  display: flex;
+  gap: 8px;
+}
+
+.history-dot {
+  flex: none;
+  width: 6px;
+  height: 6px;
+  margin-top: 6px;
+  background-color: var(--mb-accent);
+  border-radius: 50%;
+}
+
+.history-title {
+  margin: 0;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--mb-text);
+}
+
+.history-title small {
+  margin-left: 6px;
+  font-size: 10px;
+  font-weight: 400;
+  color: var(--mb-text-muted);
+}
+
+.history-meta {
+  margin: 2px 0 0;
+  font-size: 10px;
+  color: var(--mb-text-muted);
+}
+
+.history-comment {
+  margin: 3px 0 0;
+  font-size: 11px;
+  color: var(--mb-text-secondary);
+}
+
+.review-comment {
+  padding-top: 4px;
+}
+
+.drawer-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  justify-content: flex-end;
+  padding-top: 14px;
+  border-top: 1px solid var(--mb-border);
+}
+
+.readonly-note,
+.published-note {
   font-size: 12px;
   color: var(--mb-text-muted);
-  border-top: 1px solid var(--mb-border);
+}
+
+.published-note {
+  margin: -8px 0 0;
+  text-align: right;
+}
+
+@media (max-width: 640px) {
+  .info-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }
 </style>

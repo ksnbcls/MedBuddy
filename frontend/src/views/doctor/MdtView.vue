@@ -20,9 +20,9 @@ import MdtSummaryDrawer from '@/components/doctor/MdtSummaryDrawer.vue'
 import MdtFinalOpinionDrawer from '@/components/doctor/MdtFinalOpinionDrawer.vue'
 import AttachmentPicker from '@/components/chat/AttachmentPicker.vue'
 import AttachmentCards from '@/components/chat/AttachmentCards.vue'
+import { useMdtStore } from '@/stores/mdt'
 
-const roomList = ref(
-  mdtTasks.map((task) => {
+const roomList = ref(  mdtTasks.map((task) => {
     const seed = getWorkflowSeed(task.id)
 
     return {
@@ -46,6 +46,7 @@ const roomList = ref(
 )
 
 const activeTaskId = ref(roomList.value[0].id)
+const mdtStore = useMdtStore()
 const draft = ref('')
 const pendingAttachments = ref([])
 const replyTarget = ref(null)
@@ -58,6 +59,46 @@ const videoEnded = ref(false)
 const activeTask = computed(
   () => roomList.value.find((task) => task.id === activeTaskId.value) ?? roomList.value[0],
 )
+const patientParticipation = computed(() => mdtStore.participationOf(activeTaskId.value))
+const patientParticipationLabel = computed(
+  () =>
+    ({
+      invited: '患者待确认',
+      accepted: '患者已接受',
+      declined: '患者已拒绝',
+      joined: '患者已进入会诊室',
+      attended: '患者已参加',
+      absent: '患者未参加',
+    })[patientParticipation.value] ?? '',
+)
+const patientTask = computed(() => mdtStore.getTask(activeTaskId.value))
+const patientCommVisible = ref(false)
+const patientCommTab = ref('messages')
+const patientReply = ref('')
+const patientPublicMessages = computed(() =>
+  mdtStore.getPublicMessages(activeTaskId.value, activeTask.value.patientId),
+)
+const patientSupplements = computed(() =>
+  mdtStore.getPatientSupplements(activeTaskId.value, activeTask.value.patientId),
+)
+
+function openPatientComm() {
+  patientCommTab.value = 'messages'
+  patientCommVisible.value = true
+}
+
+function sendPatientReply() {
+  const content = patientReply.value.trim()
+  if (!content || !isActive.value) return
+  mdtStore.addDoctorPublicMessage(activeTaskId.value, {
+    doctorId: currentDoctorId,
+    name: currentDoctor.name,
+    department: currentDoctor.department,
+    content,
+  })
+  patientReply.value = ''
+  ElMessage.success('公开回复已发送给患者')
+}
 const patient = computed(() => getPatientById(activeTask.value.patientId))
 const messages = computed(() => activeTask.value.messages)
 const doctors = computed(() => activeTask.value.doctors)
@@ -227,6 +268,14 @@ function sendMessage() {
   pendingAttachments.value = []
   replyTarget.value = null
 
+  mdtStore.addDoctorPublicMessage(activeTaskId.value, {
+    doctorId: currentDoctorId,
+    name: '王医生',
+    department: '心血管内科',
+    content,
+    messageId: messages.value[messages.value.length - 1].id,
+  })
+
   if (target && target.type !== 'doctor') {
     pushAiReply(target, content || '请查看我上传的附件')
   }
@@ -260,6 +309,8 @@ const form = reactive({
   topic: '',
   purpose: '',
   summary: '',
+  scheduledAt: '',
+  inviteMessage: '',
   doctorIds: [],
 })
 
@@ -268,6 +319,8 @@ function openCreate() {
   form.topic = ''
   form.purpose = ''
   form.summary = ''
+  form.scheduledAt = ''
+  form.inviteMessage = ''
   form.doctorIds = []
   createError.value = ''
   createVisible.value = true
@@ -276,11 +329,6 @@ function openCreate() {
 function formatDate(date) {
   const pad = (value) => String(value).padStart(2, '0')
   return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`
-}
-
-function nextTaskId(now) {
-  const date = formatDate(now).replaceAll('-', '')
-  return `MDT-${date}-${String(roomList.value.length + 1).padStart(2, '0')}`
 }
 
 function submitCreate() {
@@ -304,15 +352,28 @@ function submitCreate() {
     createError.value = '请至少邀请一位医生'
     return
   }
+  if (!form.scheduledAt.trim()) {
+    createError.value = '请填写会诊时间'
+    return
+  }
 
   createError.value = ''
   const now = new Date()
   const time = nowTime()
   const purpose = form.purpose.trim()
   const summary = form.summary.trim()
+  const storeTask = mdtStore.createTask({
+    patientId: form.patientId,
+    topic: form.topic.trim(),
+    reason: purpose,
+    scheduledAt: form.scheduledAt.trim(),
+    inviteMessage: form.inviteMessage.trim(),
+    doctorIds: form.doctorIds,
+    chiefDoctorId: currentDoctorId,
+  })
 
   roomList.value.unshift({
-    id: nextTaskId(now),
+    id: storeTask.id,
     patientId: form.patientId,
     topic: form.topic.trim(),
     purpose,
@@ -325,6 +386,7 @@ function submitCreate() {
     finalOpinions: [],
     startedAt: `${formatDate(now)} ${time}`,
     chiefComplaint: summary,
+    patientInviteMessage: form.inviteMessage.trim(),
     doctors: [
       currentDoctor,
       ...inviteDoctors.filter((doctor) => form.doctorIds.includes(doctor.id)),
@@ -348,6 +410,52 @@ function submitCreate() {
   ElMessage.success('会诊已创建（本地演示数据）')
 }
 
+function buildMdtReportDraft(task) {
+  const confirmed = [...(task.finalOpinions ?? [])]
+    .reverse()
+    .find((item) => item.status === '已确认')
+  const finalContent = confirmed?.reviewContent || confirmed?.content || null
+  const discussion = mdtStore
+    .getDoctorPublicDiscussion(task.id, task.patientId, task.messages)
+    .slice(-6)
+    .map((message) => message.content)
+
+  const sections = [
+    { key: 'mdtTask', title: '会诊任务', items: [`任务编号：${task.id}`] },
+    {
+      key: 'participants',
+      title: '参与专家',
+      items: task.doctors.map((doctor) => `${doctor.name} · ${doctor.department}`),
+    },
+  ]
+  if (discussion.length) {
+    sections.push({ key: 'publicDiscussion', title: '医生公开讨论摘要', items: discussion })
+  }
+  if (finalContent?.specialistOpinions?.length) {
+    sections.push({
+      key: 'specialistOpinions',
+      title: '专科意见（会诊确认）',
+      items: [...finalContent.specialistOpinions],
+    })
+  }
+  if (finalContent?.risks?.length) {
+    sections.push({ key: 'risks', title: '风险提示', items: [...finalContent.risks] })
+  }
+
+  return {
+    doctorId: task.initiatorId || currentDoctorId,
+    reviewerId: task.initiatorId || currentDoctorId,
+    title: `${task.topic} · MDT 会诊报告`,
+    content: {
+      summary: finalContent?.caseSummary || task.chiefComplaint,
+      sections,
+      advice: finalContent?.specialistOpinions ?? [],
+      conclusion: finalContent?.conclusion || '综合会诊结论待医生审核确认。',
+      followUp: finalContent?.followUp ?? ['具体随访计划待医生审核确认。'],
+    },
+  }
+}
+
 async function handleEnd() {
   if (!canEnd.value) return
 
@@ -364,10 +472,16 @@ async function handleEnd() {
   const task = activeTask.value
   if (task.status !== '进行中') return
 
+  const saved = mdtStore.completeTask(task.id, buildMdtReportDraft(task))
+  if (!saved) {
+    ElMessage.error('报告草稿生成失败，会诊尚未结束，请稍后重试')
+    return
+  }
+
   const now = new Date()
   task.status = '已完成'
   task.endedAt = `${formatDate(now)} ${nowTime()}`
-  ElMessage.success('会诊已结束')
+  ElMessage.success('会诊已结束，报告草稿已提交报告审核')
 }
 
 function pushCoordinatorMessage(content) {
@@ -618,6 +732,15 @@ function completeDispatch(dispatch) {
         <div class="mdt-chat__status">
           <StatusTag :status="activeTask.status" />
           <span class="mdt-chat__members">{{ doctors.length }} 位医生参与</span>
+          <span v-if="patientParticipationLabel" class="mdt-chat__members">
+            {{ patientParticipationLabel }}
+          </span>
+          <span
+            v-if="patientParticipation === 'declined' && patientTask?.declineReason"
+            class="mdt-chat__members"
+          >
+            拒绝原因：{{ patientTask.declineReason }}
+          </span>
           <span v-if="activeTask.endedAt" class="mdt-chat__ended">
             结束于 {{ activeTask.endedAt }}
           </span>
@@ -632,6 +755,9 @@ function completeDispatch(dispatch) {
           </el-button>
           <el-button class="mdt-final-trigger" size="small" @click="openFinalOpinion">
             最终综合意见
+          </el-button>
+          <el-button class="patient-comm-btn" size="small" @click="openPatientComm">
+            患者沟通
           </el-button>
           <el-button
             v-if="canEnd"
@@ -1111,6 +1237,97 @@ function completeDispatch(dispatch) {
       @confirm="confirmSummary"
     />
 
+    <el-drawer
+      v-model="patientCommVisible"
+      class="patient-comm-drawer"
+      size="620px"
+      :append-to-body="false"
+    >
+      <template #header>
+        <div class="comm-head">
+          <div>
+            <h2>患者沟通</h2>
+            <p>{{ activeTask.topic }} · {{ patient?.name }}</p>
+          </div>
+          <el-tag
+            v-if="patientParticipationLabel"
+            size="small"
+            effect="plain"
+            round
+          >
+            {{ patientParticipationLabel }}
+          </el-tag>
+        </div>
+      </template>
+
+      <div class="comm-tabs">
+        <button
+          type="button"
+          class="comm-tab"
+          :class="{ 'comm-tab--active': patientCommTab === 'messages' }"
+          @click="patientCommTab = 'messages'"
+        >
+          患者交流
+        </button>
+        <button
+          type="button"
+          class="comm-tab"
+          :class="{ 'comm-tab--active': patientCommTab === 'supplements' }"
+          @click="patientCommTab = 'supplements'"
+        >
+          补充资料
+          <span v-if="patientSupplements.length">{{ patientSupplements.length }}</span>
+        </button>
+      </div>
+
+      <div v-if="patientCommTab === 'messages'" class="comm-panel">
+        <ul v-if="patientPublicMessages.length" class="comm-list">
+          <li
+            v-for="message in patientPublicMessages"
+            :key="message.id"
+            class="comm-item"
+            :class="`comm-item--${message.senderRole}`"
+          >
+            <header class="comm-item__head">
+              <strong>{{ message.senderName }}</strong>
+              <span>{{ message.senderRole === 'doctor' ? '医生' : '患者' }}</span>
+              <small>{{ message.createdAt }}</small>
+            </header>
+            <p class="comm-item__text">{{ message.content }}</p>
+          </li>
+        </ul>
+        <p v-else class="comm-empty">暂无患者交流消息。</p>
+
+        <div class="comm-reply">
+          <textarea
+            v-model="patientReply"
+            rows="2"
+            :disabled="!isActive"
+            placeholder="向患者发送公开回复（AI 内部讨论不会发送给患者）"
+            @keydown.enter.exact.prevent="sendPatientReply"
+          ></textarea>
+          <el-button type="primary" :disabled="!isActive || !patientReply.trim()" @click="sendPatientReply">
+            回复患者
+          </el-button>
+        </div>
+      </div>
+
+      <div v-else class="comm-panel">
+        <div v-if="patientSupplements.length" class="supplement-list">
+          <article v-for="item in patientSupplements" :key="item.id" class="supplement-item">
+            <header>
+              <strong>患者补充资料</strong>
+              <small>{{ item.createdAt }}</small>
+            </header>
+            <p v-if="item.symptoms"><span>症状描述：</span>{{ item.symptoms }}</p>
+            <p v-if="item.change"><span>病情变化：</span>{{ item.change }}</p>
+            <p v-if="item.attachmentName"><span>附件：</span>{{ item.attachmentName }}</p>
+          </article>
+        </div>
+        <p v-else class="comm-empty">该患者暂未提交补充资料。</p>
+      </div>
+    </el-drawer>
+
     <el-dialog v-model="createVisible" title="发起会诊" width="560px" :append-to-body="false">
       <div class="create-form">
         <label class="create-field">
@@ -1147,6 +1364,22 @@ function completeDispatch(dispatch) {
             :rows="3"
             placeholder="请简要描述主诉、现病史与检查结果"
             maxlength="160"
+          />
+        </label>
+
+        <label class="create-field">
+          <span class="create-field__label">会诊时间</span>
+          <el-input v-model="form.scheduledAt" placeholder="例如：2026-12-20 15:00" maxlength="30" />
+        </label>
+
+        <label class="create-field">
+          <span class="create-field__label">给患者的邀请留言</span>
+          <el-input
+            v-model="form.inviteMessage"
+            type="textarea"
+            :rows="2"
+            placeholder="选填：邀请患者参加会诊的说明"
+            maxlength="120"
           />
         </label>
 
@@ -2266,6 +2499,185 @@ function completeDispatch(dispatch) {
   margin: 0;
   font-size: 12px;
   color: var(--el-color-danger);
+}
+
+.comm-head {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.comm-head h2 {
+  margin: 0;
+  font-size: 17px;
+  font-weight: 600;
+  color: var(--mb-text);
+}
+
+.comm-head p {
+  margin: 4px 0 0;
+  font-size: 12px;
+  color: var(--mb-text-muted);
+}
+
+.comm-tabs {
+  display: flex;
+  gap: 6px;
+  padding: 4px;
+  margin-bottom: 14px;
+  background-color: var(--mb-surface-muted);
+  border-radius: var(--mb-radius-control);
+}
+
+.comm-tab {
+  flex: 1;
+  padding: 6px 10px;
+  font-size: 12px;
+  color: var(--mb-text-muted);
+  border-radius: 6px;
+}
+
+.comm-tab--active {
+  color: var(--mb-accent);
+  background-color: var(--mb-surface);
+}
+
+.comm-tab span {
+  margin-left: 4px;
+  font-size: 10px;
+}
+
+.comm-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.comm-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 0;
+  margin: 0;
+  list-style: none;
+}
+
+.comm-item {
+  padding: 10px 12px;
+  background-color: var(--mb-surface-muted);
+  border-left: 3px solid var(--mb-border-strong);
+  border-radius: 6px;
+}
+
+.comm-item--patient {
+  border-left-color: var(--mb-accent);
+}
+
+.comm-item__head {
+  display: flex;
+  gap: 6px;
+  align-items: baseline;
+  margin-bottom: 4px;
+}
+
+.comm-item__head strong {
+  font-size: 12px;
+  color: var(--mb-text);
+}
+
+.comm-item__head span {
+  font-size: 10px;
+  color: var(--mb-accent);
+}
+
+.comm-item__head small {
+  margin-left: auto;
+  font-size: 10px;
+  color: var(--mb-text-muted);
+}
+
+.comm-item__text {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.7;
+  color: var(--mb-text-secondary);
+}
+
+.comm-empty {
+  padding: 24px 0;
+  font-size: 12px;
+  color: var(--mb-text-muted);
+  text-align: center;
+}
+
+.comm-reply {
+  display: flex;
+  gap: 8px;
+  align-items: flex-end;
+  padding-top: 12px;
+  margin-top: 4px;
+  border-top: 1px solid var(--mb-border);
+}
+
+.comm-reply textarea {
+  flex: 1;
+  min-width: 0;
+  padding: 8px 10px;
+  font: inherit;
+  font-size: 12px;
+  line-height: 1.6;
+  color: var(--mb-text);
+  background-color: var(--mb-surface-muted);
+  border: 1px solid var(--mb-border);
+  border-radius: var(--mb-radius-control);
+  outline: none;
+  resize: none;
+}
+
+.comm-reply textarea:disabled {
+  opacity: 0.6;
+}
+
+.supplement-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.supplement-item {
+  padding: 12px 14px;
+  background-color: var(--mb-surface-muted);
+  border: 1px solid var(--mb-border);
+  border-radius: var(--mb-radius-control);
+}
+
+.supplement-item header {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  margin-bottom: 6px;
+}
+
+.supplement-item header strong {
+  font-size: 12px;
+  color: var(--mb-text);
+}
+
+.supplement-item header small {
+  font-size: 10px;
+  color: var(--mb-text-muted);
+}
+
+.supplement-item p {
+  margin: 4px 0 0;
+  font-size: 12px;
+  line-height: 1.7;
+  color: var(--mb-text-secondary);
+}
+
+.supplement-item p span {
+  color: var(--mb-text-muted);
 }
 
 @media (max-width: 1280px) {

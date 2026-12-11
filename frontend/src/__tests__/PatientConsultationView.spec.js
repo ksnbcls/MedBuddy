@@ -7,7 +7,7 @@ import * as ElementPlusIconsVue from '@element-plus/icons-vue'
 import PatientConsultationView from '../views/patient/PatientConsultationView.vue'
 import router from '../router'
 import { useAuthStore } from '../stores/auth'
-import { GENERATED_REPORTS_KEY } from '../stores/reports'
+import { useReportsStore } from '../stores/reports'
 
 function mountView() {
   const pinia = createPinia()
@@ -136,12 +136,14 @@ describe('患者端 AI 智能问诊', () => {
       expect(router.currentRoute.value.path).toBe('/reports')
     })
 
-    const generated = JSON.parse(window.localStorage.getItem(GENERATED_REPORTS_KEY))
-    expect(generated).toHaveLength(1)
-    expect(generated[0].name).toContain('AI 问诊报告')
-    expect(generated[0].type).toBe('问诊报告')
-    expect(generated[0].summary).toContain('初步建议')
-    expect(generated[0].aiAdvice.length).toBeGreaterThan(0)
+    const notes = useReportsStore().reports
+    const generated = notes[0]
+    expect(generated.reportType).toBe('ai_consultation')
+    expect(generated.status).toBe('pending_review')
+    expect(generated.content.summary).toContain('初步建议')
+    expect(generated.content.advice.length).toBeGreaterThan(0)
+    expect(generated.history.some((item) => item.action === 'created')).toBe(true)
+    expect(window.localStorage.getItem('medbuddy:consultation-reports')).toBeNull()
 
     confirmSpy.mockRestore()
   })

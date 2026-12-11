@@ -1,151 +1,198 @@
-<script setup>
+git push origin main<script setup>
 import { computed, ref, watch } from 'vue'
-import { ElMessage } from 'element-plus'
+import { ElMessage, ElMessageBox } from 'element-plus'
 import { Search } from '@element-plus/icons-vue'
 import PageHeader from '@/components/common/PageHeader.vue'
 import StatCard from '@/components/common/StatCard.vue'
-import StatusTag from '@/components/common/StatusTag.vue'
 import ReportDetailDrawer from '@/components/doctor/ReportDetailDrawer.vue'
-import { reportStatusOptions, reports as seedReports } from '@/mock/doctor/reports'
+import { currentDoctorId } from '@/mock/doctor/mdtRooms'
 import { patients } from '@/mock/doctor/patients'
+import { doctors } from '@/mock/patient/doctors'
+import { useAuthStore } from '@/stores/auth'
+import { useReportsStore } from '@/stores/reports'
 
-const reportList = ref([...seedReports])
+const authStore = useAuthStore()
+const reportsStore = useReportsStore()
+const doctorId = computed(() => authStore.user?.doctorId || currentDoctorId)
+const doctorName = computed(() => authStore.user?.name || '王医生')
 
 const patientMap = new Map(patients.map((item) => [item.id, item]))
-const priorityType = { 高: 'danger', 中: 'warning', 低: 'info' }
+const doctorMap = new Map(doctors.map((item) => [item.id, item]))
 
-function patientName(patientId) {
-  return patientMap.get(patientId)?.name ?? '未知患者'
+const activeType = ref('ai_consultation')
+const statusFilter = ref('')
+const keyword = ref('')
+const currentPage = ref(1)
+const pageSize = 8
+const drawerVisible = ref(false)
+const activeReportId = ref('')
+
+const typeTabs = [
+  { key: 'ai_consultation', label: 'AI 问诊报告' },
+  { key: 'mdt_consultation', label: 'MDT 会诊报告' },
+]
+
+const statusOptions = [
+  { value: 'pending_review', label: '待审核' },
+  { value: 'reviewing', label: '审核中' },
+  { value: 'approved', label: '已通过待签发' },
+  { value: 'returned', label: '已退回' },
+  { value: 'published', label: '已发布' },
+]
+
+const statusMeta = {
+  pending_review: { label: '待审核', type: 'warning' },
+  reviewing: { label: '审核中', type: 'primary' },
+  approved: { label: '已通过待签发', type: 'success' },
+  returned: { label: '已退回', type: 'danger' },
+  published: { label: '已发布', type: 'info' },
 }
 
-const keyword = ref('')
-const statusFilter = ref('')
-const currentPage = ref(1)
-const pageSize = 4
+const scopedReports = computed(() =>
+  reportsStore
+    .getAllReports()
+    .filter(
+      (report) =>
+        report.reportType === activeType.value &&
+        (report.reviewerId === doctorId.value ||
+          (!report.reviewerId && report.status === 'pending_review')),
+    ),
+)
 
 const filteredReports = computed(() => {
   const kw = keyword.value.trim().toLowerCase()
-
-  return reportList.value.filter((report) => {
+  return scopedReports.value.filter((report) => {
+    const patient = patientMap.get(report.patientId)
     const matchesKeyword =
       !kw ||
-      report.id.toLowerCase().includes(kw) ||
-      report.name.toLowerCase().includes(kw) ||
-      patientName(report.patientId).toLowerCase().includes(kw)
+      report.reportId.toLowerCase().includes(kw) ||
+      report.title.toLowerCase().includes(kw) ||
+      report.patientId.toLowerCase().includes(kw) ||
+      (patient?.name ?? '').toLowerCase().includes(kw)
     const matchesStatus = !statusFilter.value || report.status === statusFilter.value
-
     return matchesKeyword && matchesStatus
   })
 })
-
-const filteredTotal = computed(() => filteredReports.value.length)
 
 const pagedReports = computed(() => {
   const start = (currentPage.value - 1) * pageSize
   return filteredReports.value.slice(start, start + pageSize)
 })
 
-const stats = computed(() => {
-  const total = reportList.value.length
-  const countOf = (status) => reportList.value.filter((item) => item.status === status).length
-  const ratio = (count) => (total === 0 ? '0%' : `${Math.round((count / total) * 100)}%`)
+watch([activeType, statusFilter, keyword], () => {
+  currentPage.value = 1
+})
 
+const stats = computed(() => {
+  const count = (status) => scopedReports.value.filter((item) => item.status === status).length
   return [
-    {
-      key: 'total',
-      label: '会诊报告总数',
-      value: total,
-      unit: '份',
-      trend: '全部会诊报告',
-      icon: 'Document',
-      tone: 'slate',
-    },
     {
       key: 'pending',
       label: '待审核',
-      value: countOf('待审核'),
+      value: count('pending_review'),
       unit: '份',
-      trend: '待审核会诊报告',
+      trend: '含公共待认领报告',
       icon: 'Clock',
       tone: 'amber',
     },
     {
-      key: 'approved',
-      label: '已通过',
-      value: countOf('已通过'),
+      key: 'reviewing',
+      label: '审核中',
+      value: count('reviewing'),
       unit: '份',
-      trend: `占比 ${ratio(countOf('已通过'))}`,
+      trend: '正在处理的报告',
+      icon: 'EditPen',
+      tone: 'violet',
+    },
+    {
+      key: 'approved',
+      label: '待签发',
+      value: count('approved'),
+      unit: '份',
+      trend: '审核通过但未发布',
       icon: 'CircleCheck',
       tone: 'teal',
     },
     {
-      key: 'rejected',
-      label: '已驳回',
-      value: countOf('已驳回'),
+      key: 'published',
+      label: '已发布',
+      value: count('published'),
       unit: '份',
-      trend: `占比 ${ratio(countOf('已驳回'))}`,
-      icon: 'CircleClose',
-      tone: 'violet',
+      trend: '患者可见报告',
+      icon: 'Document',
+      tone: 'slate',
     },
   ]
 })
 
-watch([keyword, statusFilter], () => {
-  currentPage.value = 1
-})
+function patientName(patientId) {
+  return patientMap.get(patientId)?.name ?? patientId
+}
 
-watch(filteredTotal, (total) => {
-  const maxPage = Math.max(1, Math.ceil(total / pageSize))
-  if (currentPage.value > maxPage) currentPage.value = maxPage
-})
+function reviewerName(reviewerId) {
+  if (!reviewerId) return '公共队列'
+  if (reviewerId === doctorId.value) return doctorName.value
+  return doctorMap.get(reviewerId)?.name ?? reviewerId
+}
 
-const drawerVisible = ref(false)
-const activeReportId = ref('')
+function statusLabel(status) {
+  return statusMeta[status]?.label ?? status
+}
 
-const activeReport = computed(
-  () => reportList.value.find((item) => item.id === activeReportId.value) ?? null,
-)
+function statusType(status) {
+  return statusMeta[status]?.type ?? 'info'
+}
+
+function sourceText(report) {
+  return report.reportType === 'ai_consultation'
+    ? `问诊记录 ${report.sourceId}`
+    : `会诊任务 ${report.sourceId}`
+}
 
 function openDetail(report) {
-  activeReportId.value = report.id
+  activeReportId.value = report.reportId
   drawerVisible.value = true
 }
 
-function resetFilters() {
-  keyword.value = ''
-  statusFilter.value = ''
-}
-
-function formatDateTime(date) {
-  const pad = (value) => String(value).padStart(2, '0')
-  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}`
-}
-
-function handleReview({ id, status, opinion }) {
-  const index = reportList.value.findIndex((item) => item.id === id)
-  if (index === -1) return
-
-  const current = reportList.value[index]
-  if (current.status !== '待审核') return
-
-  reportList.value[index] = {
-    ...current,
-    status,
-    reviewOpinion: opinion,
-    reviewedAt: formatDateTime(new Date()),
+async function claimReport(report) {
+  try {
+    await ElMessageBox.confirm(
+      '认领后该报告将由您负责审核，其他医生不可重复认领。',
+      '认领报告',
+      { confirmButtonText: '认领', cancelButtonText: '取消', type: 'info' },
+    )
+  } catch {
+    return
   }
 
-  ElMessage.success('审核结果已保存到本地演示数据')
+  if (reportsStore.claimReport(report.reportId, { actorId: doctorId.value, actorName: doctorName.value })) {
+    ElMessage.success('报告已认领，请开始审核')
+  } else {
+    ElMessage.error('认领失败，该报告可能已被其他医生认领')
+  }
 }
 </script>
 
 <template>
   <section class="reports mb-page">
-    <PageHeader title="会诊报告" description="审核会诊报告、综合意见与后续建议，完成签发">
+    <PageHeader title="报告审核" description="统一审核 AI 问诊报告与 MDT 会诊报告，完成签发发布">
       <template #actions>
         <el-tag type="warning" effect="plain" round>演示数据</el-tag>
       </template>
     </PageHeader>
+
+    <div class="report-tabs">
+      <button
+        v-for="tab in typeTabs"
+        :key="tab.key"
+        type="button"
+        class="report-tab"
+        :class="{ 'report-tab--active': activeType === tab.key }"
+        @click="activeType = tab.key"
+      >
+        {{ tab.label }}
+      </button>
+    </div>
 
     <section class="report-stats">
       <StatCard
@@ -165,7 +212,7 @@ function handleReview({ id, status, opinion }) {
         <el-input
           v-model="keyword"
           class="toolbar__search"
-          placeholder="搜索会诊报告编号 / 名称 / 患者"
+          placeholder="搜索报告编号 / 标题 / 患者"
           clearable
         >
           <template #prefix>
@@ -173,81 +220,121 @@ function handleReview({ id, status, opinion }) {
           </template>
         </el-input>
 
-        <el-select
-          v-model="statusFilter"
-          class="toolbar__status"
-          placeholder="全部状态"
-          clearable
-        >
+        <el-select v-model="statusFilter" class="toolbar__status" placeholder="全部状态" clearable>
           <el-option
-            v-for="item in reportStatusOptions"
-            :key="item"
-            :label="item"
-            :value="item"
+            v-for="item in statusOptions"
+            :key="item.value"
+            :label="item.label"
+            :value="item.value"
           />
         </el-select>
 
-        <el-button text type="primary" @click="resetFilters">重置</el-button>
-
-        <span class="toolbar__count">共 {{ filteredTotal }} 份报告</span>
+        <el-button
+          text
+          type="primary"
+          @click="keyword = ''; statusFilter = ''"
+        >
+          重置
+        </el-button>
+        <span class="toolbar__count">共 {{ filteredReports.length }} 份报告</span>
       </div>
 
-      <el-table
-        :data="pagedReports"
-        class="report-table"
-        empty-text="没有匹配的会诊报告，试试调整搜索或筛选条件"
-      >
-        <el-table-column prop="id" label="报告编号" width="150" />
-        <el-table-column prop="name" label="报告名称" min-width="220">
+      <el-table :data="pagedReports" class="report-table" empty-text="当前分类下暂无报告">
+        <el-table-column prop="reportId" label="报告编号" width="160" />
+        <el-table-column label="报告标题" min-width="160">
           <template #default="{ row }">
-            <span class="report-name">{{ row.name }}</span>
+            <span class="report-title">{{ row.title }}</span>
           </template>
         </el-table-column>
-        <el-table-column label="患者" min-width="100">
+        <el-table-column label="患者" width="80">
           <template #default="{ row }">{{ patientName(row.patientId) }}</template>
         </el-table-column>
-        <el-table-column prop="mdtId" label="会诊任务" min-width="150" />
-        <el-table-column prop="department" label="会诊科室" width="110" />
-        <el-table-column prop="submittedAt" label="生成时间" min-width="150" />
-        <el-table-column label="优先级" width="90">
+        <el-table-column label="报告来源" min-width="150">
+          <template #default="{ row }">{{ sourceText(row) }}</template>
+        </el-table-column>
+        <el-table-column label="负责审核医生" width="100">
+          <template #default="{ row }">{{ reviewerName(row.reviewerId) }}</template>
+        </el-table-column>
+        <el-table-column prop="updatedAt" label="更新时间" width="130" />
+        <el-table-column label="状态" width="110">
           <template #default="{ row }">
-            <el-tag :type="priorityType[row.priority]" size="small" effect="plain">
-              {{ row.priority }}
+            <el-tag :type="statusType(row.status)" size="small" effect="plain" round>
+              {{ statusLabel(row.status) }}
             </el-tag>
           </template>
         </el-table-column>
-        <el-table-column label="审核状态" width="110">
-          <template #default="{ row }">
-            <StatusTag :status="row.status" />
-          </template>
-        </el-table-column>
-        <el-table-column label="操作" width="100" fixed="right">
+        <el-table-column label="操作" width="150" fixed="right">
           <template #default="{ row }">
             <el-button link type="primary" size="small" @click="openDetail(row)">
               查看详情
+            </el-button>
+            <el-button
+              v-if="!row.reviewerId && row.status === 'pending_review'"
+              link
+              type="primary"
+              size="small"
+              @click="claimReport(row)"
+            >
+              认领报告
             </el-button>
           </template>
         </el-table-column>
       </el-table>
 
-      <div class="pagination">
+      <div v-if="filteredReports.length" class="pagination">
         <el-pagination
           v-model:current-page="currentPage"
           :page-size="pageSize"
-          :total="filteredTotal"
+          :total="filteredReports.length"
           layout="total, prev, pager, next"
           background
         />
       </div>
     </section>
 
-    <ReportDetailDrawer v-model="drawerVisible" :report="activeReport" @review="handleReview" />
+    <ReportDetailDrawer
+      v-model="drawerVisible"
+      :report-id="activeReportId"
+      :doctor-id="doctorId"
+      :doctor-name="doctorName"
+    />
   </section>
 </template>
 
 <style scoped>
 .reports {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
   padding-bottom: 8px;
+}
+
+.report-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 5px;
+  background-color: var(--mb-surface);
+  border: 1px solid var(--mb-border);
+  border-radius: var(--mb-radius-control);
+}
+
+.report-tab {
+  padding: 7px 16px;
+  font-size: 12px;
+  color: var(--mb-text-secondary);
+  background-color: transparent;
+  border-radius: 6px;
+}
+
+.report-tab:hover {
+  color: var(--mb-text);
+  background-color: var(--mb-surface-muted);
+}
+
+.report-tab--active {
+  color: var(--mb-accent);
+  background-color: var(--mb-accent-soft);
 }
 
 .report-stats {
@@ -273,7 +360,7 @@ function handleReview({ id, status, opinion }) {
 }
 
 .toolbar__status {
-  width: 140px;
+  width: 160px;
 }
 
 .toolbar__count {
@@ -282,7 +369,7 @@ function handleReview({ id, status, opinion }) {
   color: var(--mb-text-muted);
 }
 
-.report-name {
+.report-title {
   font-weight: 500;
   color: var(--mb-text);
 }

@@ -1,24 +1,18 @@
 <script setup>
-import { computed, ref } from 'vue'
-import { ArrowRight, Search } from '@element-plus/icons-vue'
+import { computed, onMounted, ref, watch } from 'vue'
+import { useRoute } from 'vue-router'
+import { ElMessage } from 'element-plus'
+import { Search } from '@element-plus/icons-vue'
 import PageHeader from '@/components/common/PageHeader.vue'
 import StatCard from '@/components/common/StatCard.vue'
-import StatusTag from '@/components/common/StatusTag.vue'
 import ReportDetailDrawer from '@/components/patient/ReportDetailDrawer.vue'
-import {
-  reportStatusOptions,
-  reportTypeOptions,
-} from '@/mock/patient/reports'
-import { getPatientReportList } from '@/mock/patient/patientData'
 import { useAuthStore } from '@/stores/auth'
 import { useReportsStore } from '@/stores/reports'
 
+const route = useRoute()
 const authStore = useAuthStore()
 const reportsStore = useReportsStore()
-const reports = computed(() => {
-  const patientId = authStore.user?.patientId
-  return [...reportsStore.getReportsForPatient(patientId), ...getPatientReportList(patientId)]
-})
+const patientId = computed(() => authStore.user?.patientId)
 
 const keyword = ref('')
 const typeFilter = ref('')
@@ -26,64 +20,108 @@ const statusFilter = ref('')
 const drawerVisible = ref(false)
 const activeReportId = ref('')
 
+const typeOptions = [
+  { value: 'ai_consultation', label: 'AI 问诊报告' },
+  { value: 'mdt_consultation', label: 'MDT 会诊报告' },
+]
+
+const statusMeta = {
+  pending_review: { label: '报告审核中', type: 'warning' },
+  reviewing: { label: '医生正在审核', type: 'primary' },
+  returned: { label: '报告正在修改', type: 'danger' },
+  approved: { label: '审核通过，待签发', type: 'success' },
+  published: { label: '已发布', type: 'info' },
+}
+
+const statusOptions = Object.entries(statusMeta).map(([value, item]) => ({
+  value,
+  label: item.label,
+}))
+
+const publishedMap = computed(
+  () =>
+    new Map(
+      reportsStore
+        .getPublishedPatientReports(patientId.value)
+        .map((report) => [report.reportId, report]),
+    ),
+)
+
+const allReports = computed(() =>
+  reportsStore.getPatientReportSummaries(patientId.value).map((report) => ({
+    ...report,
+    publishedAt: publishedMap.value.get(report.reportId)?.publishedAt ?? null,
+  })),
+)
+
 const filteredReports = computed(() => {
   const kw = keyword.value.trim().toLowerCase()
-
-  return reports.value.filter((item) => {
+  return allReports.value.filter((report) => {
     const matchesKeyword =
       !kw ||
-      item.name.toLowerCase().includes(kw) ||
-      item.summary.toLowerCase().includes(kw) ||
-      item.source.toLowerCase().includes(kw)
-    const matchesType = !typeFilter.value || item.type === typeFilter.value
-    const matchesStatus = !statusFilter.value || item.status === statusFilter.value
-
+      report.title.toLowerCase().includes(kw) ||
+      report.reportId.toLowerCase().includes(kw)
+    const matchesType = !typeFilter.value || report.reportType === typeFilter.value
+    const matchesStatus = !statusFilter.value || report.status === statusFilter.value
     return matchesKeyword && matchesType && matchesStatus
   })
 })
 
-const activeReport = computed(
-  () => reports.value.find((item) => item.id === activeReportId.value) ?? null,
-)
-
 const stats = computed(() => {
-  const total = reports.value.length
-  const pending = reports.value.filter((item) => item.status === '待查看').length
-  const consultations = reports.value.filter((item) => item.type === '会诊报告').length
-
+  const total = allReports.value.length
+  const published = allReports.value.filter((item) => item.status === 'published').length
+  const processing = allReports.value.filter((item) =>
+    ['pending_review', 'reviewing', 'approved', 'returned'].includes(item.status),
+  ).length
   return [
     {
       key: 'total',
       label: '报告总数',
       value: total,
       unit: '份',
-      trend: total ? '问诊与会诊报告' : '暂无报告记录',
+      trend: '问诊与会诊报告',
       icon: 'Document',
       tone: 'slate',
     },
     {
-      key: 'pending',
-      label: '待查看报告',
-      value: pending,
+      key: 'published',
+      label: '已发布',
+      value: published,
       unit: '份',
-      trend: pending ? '建议尽快查看' : '暂无待查看报告',
-      icon: 'Bell',
-      tone: 'amber',
+      trend: '医生签发后可查看',
+      icon: 'CircleCheck',
+      tone: 'teal',
     },
     {
-      key: 'consultation',
-      label: '会诊报告',
-      value: consultations,
+      key: 'processing',
+      label: '处理中',
+      value: processing,
       unit: '份',
-      trend: consultations ? '多学科会诊结论' : '暂无会诊报告',
-      icon: 'ChatLineSquare',
-      tone: 'violet',
+      trend: '审核或修改中',
+      icon: 'Clock',
+      tone: 'amber',
     },
   ]
 })
 
-function openDetail(report) {
-  activeReportId.value = report.id
+function typeLabel(type) {
+  return type === 'ai_consultation' ? 'AI 问诊报告' : 'MDT 会诊报告'
+}
+
+function statusLabel(status) {
+  return statusMeta[status]?.label ?? status
+}
+
+function statusType(status) {
+  return statusMeta[status]?.type ?? 'info'
+}
+
+function openPublished(report) {
+  if (report.status !== 'published') {
+    ElMessage.warning('报告尚未正式签发，暂不可查看完整内容')
+    return
+  }
+  activeReportId.value = report.reportId
   drawerVisible.value = true
 }
 
@@ -92,11 +130,28 @@ function resetFilters() {
   typeFilter.value = ''
   statusFilter.value = ''
 }
+
+function openFromQuery() {
+  const reportId = String(route.query.reportId ?? '')
+  if (!reportId) return
+  const report = publishedMap.value.get(reportId)
+  if (!report) {
+    drawerVisible.value = false
+    activeReportId.value = ''
+    ElMessage.warning('该报告尚未发布或无权查看')
+    return
+  }
+  activeReportId.value = reportId
+  drawerVisible.value = true
+}
+
+onMounted(openFromQuery)
+watch(() => route.query.reportId, openFromQuery)
 </script>
 
 <template>
   <section class="patient-reports mb-page">
-    <PageHeader title="我的报告" description="查看自己的 AI 问诊报告与多学科会诊报告">
+    <PageHeader title="我的报告" description="查看医生正式签发的 AI 问诊报告与多学科会诊报告">
       <template #actions>
         <el-tag type="warning" effect="plain" round>演示数据</el-tag>
       </template>
@@ -120,7 +175,7 @@ function resetFilters() {
         <el-input
           v-model="keyword"
           class="toolbar__search"
-          placeholder="搜索报告名称 / 摘要 / 来源"
+          placeholder="搜索报告名称 / 报告编号"
           clearable
         >
           <template #prefix>
@@ -128,93 +183,75 @@ function resetFilters() {
           </template>
         </el-input>
 
-        <el-select
-          v-model="typeFilter"
-          class="toolbar__select"
-          placeholder="全部类型"
-          clearable
-        >
+        <el-select v-model="typeFilter" class="toolbar__select" placeholder="全部类型" clearable>
           <el-option
-            v-for="item in reportTypeOptions"
-            :key="item"
-            :label="item"
-            :value="item"
+            v-for="item in typeOptions"
+            :key="item.value"
+            :label="item.label"
+            :value="item.value"
           />
         </el-select>
 
-        <el-select
-          v-model="statusFilter"
-          class="toolbar__select"
-          placeholder="全部状态"
-          clearable
-        >
+        <el-select v-model="statusFilter" class="toolbar__select" placeholder="全部状态" clearable>
           <el-option
-            v-for="item in reportStatusOptions"
-            :key="item"
-            :label="item"
-            :value="item"
+            v-for="item in statusOptions"
+            :key="item.value"
+            :label="item.label"
+            :value="item.value"
           />
         </el-select>
 
         <el-button text type="primary" @click="resetFilters">重置</el-button>
-
         <span class="toolbar__count">共 {{ filteredReports.length }} 份报告</span>
       </div>
 
-      <ul v-if="filteredReports.length" class="report-list">
-        <li v-for="item in filteredReports" :key="item.id">
-          <article
-            class="report-card mb-panel"
-            role="button"
-            tabindex="0"
-            @click="openDetail(item)"
-            @keydown.enter.prevent="openDetail(item)"
-          >
-            <div class="report-date">
-              <strong>{{ item.date.slice(5) }}</strong>
-              <span>{{ item.date.slice(0, 4) }}</span>
-            </div>
-
-            <div class="report-main">
-              <div class="report-title-row">
-                <h3 class="report-name">{{ item.name }}</h3>
-                <StatusTag :status="item.status" />
-              </div>
-              <div class="report-meta">
-                <el-tag size="small" effect="plain" round>{{ item.type }}</el-tag>
-                <span>{{ item.source }}</span>
-                <span v-if="item.doctor" class="report-meta__dot">·</span>
-                <span v-if="item.doctor">{{ item.doctor }} 审核</span>
-              </div>
-            </div>
-
-            <div class="report-side">
-              <span v-if="item.type === '会诊报告'" class="report-tag">多学科会诊</span>
-              <span class="report-action">
-                查看详情
-                <el-icon><ArrowRight /></el-icon>
-              </span>
-            </div>
-          </article>
-        </li>
-      </ul>
-
-      <div v-else class="report-empty">
-        <template v-if="!reports.length">
-          <p class="report-empty__title">暂无报告</p>
-          <p class="report-empty__desc">完成 AI 问诊或多学科会诊后，报告会显示在这里。</p>
-          <RouterLink class="report-empty__link" to="/consultation">前往 AI 问诊</RouterLink>
-        </template>
-        <p v-else class="report-empty__desc">没有匹配的报告，试试调整搜索或筛选条件。</p>
-      </div>
+      <el-table :data="filteredReports" row-key="reportId" empty-text="暂无报告">
+        <el-table-column prop="reportId" label="报告编号" min-width="185" />
+        <el-table-column prop="title" label="报告标题" min-width="210" />
+        <el-table-column label="报告类型" width="130">
+          <template #default="{ row }">{{ typeLabel(row.reportType) }}</template>
+        </el-table-column>
+        <el-table-column prop="createdAt" label="创建时间" min-width="140" />
+        <el-table-column label="签发时间" min-width="140">
+          <template #default="{ row }">{{ row.publishedAt || '—' }}</template>
+        </el-table-column>
+        <el-table-column label="状态" width="150">
+          <template #default="{ row }">
+            <el-tag :type="statusType(row.status)" size="small" effect="plain" round>
+              {{ statusLabel(row.status) }}
+            </el-tag>
+          </template>
+        </el-table-column>
+        <el-table-column label="操作" width="130" fixed="right">
+          <template #default="{ row }">
+            <el-button
+              v-if="row.status === 'published'"
+              link
+              type="primary"
+              size="small"
+              @click="openPublished(row)"
+            >
+              查看报告
+            </el-button>
+            <span v-else class="report-locked">签发后可查看</span>
+          </template>
+        </el-table-column>
+      </el-table>
     </section>
 
-    <ReportDetailDrawer v-model="drawerVisible" :report="activeReport" />
+    <ReportDetailDrawer
+      v-model="drawerVisible"
+      :report-id="activeReportId"
+      :patient-id="patientId"
+    />
   </section>
 </template>
 
 <style scoped>
 .patient-reports {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
   padding-bottom: 8px;
 }
 
@@ -241,7 +278,7 @@ function resetFilters() {
 }
 
 .toolbar__select {
-  width: 140px;
+  width: 150px;
 }
 
 .toolbar__count {
@@ -250,144 +287,9 @@ function resetFilters() {
   color: var(--mb-text-muted);
 }
 
-.report-list {
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-}
-
-.report-card {
-  display: flex;
-  gap: 18px;
-  align-items: center;
-  padding: 18px 20px;
-  cursor: pointer;
-  transition:
-    border-color 0.16s ease,
-    background-color 0.16s ease,
-    transform 0.16s ease;
-}
-
-.report-card:hover,
-.report-card:focus-visible {
-  background-color: var(--mb-surface-muted);
-  border-color: var(--mb-accent);
-  outline: none;
-  transform: translateY(-1px);
-}
-
-.report-date {
-  display: flex;
-  flex: none;
-  flex-direction: column;
-  gap: 2px;
-  align-items: center;
-  justify-content: center;
-  width: 64px;
-  padding: 8px 0;
-  background-color: var(--mb-surface-muted);
-  border-radius: 10px;
-}
-
-.report-date strong {
-  font-size: 18px;
-  font-weight: 600;
-  line-height: 1.2;
-  color: var(--mb-text);
-  font-variant-numeric: tabular-nums;
-}
-
-.report-date span {
+.report-locked {
   font-size: 11px;
   color: var(--mb-text-muted);
-}
-
-.report-main {
-  flex: 1;
-  min-width: 0;
-}
-
-.report-title-row {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 10px;
-  align-items: center;
-}
-
-.report-name {
-  margin: 0;
-  font-size: 15px;
-  font-weight: 600;
-  color: var(--mb-text);
-}
-
-.report-meta {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-  align-items: center;
-  margin-top: 8px;
-  font-size: 12px;
-  color: var(--mb-text-muted);
-}
-
-.report-meta__dot {
-  color: var(--mb-border-strong);
-}
-
-.report-side {
-  display: flex;
-  flex: none;
-  flex-direction: column;
-  gap: 8px;
-  align-items: flex-end;
-}
-
-.report-tag {
-  padding: 2px 9px;
-  font-size: 11px;
-  color: var(--mb-accent);
-  background-color: var(--mb-accent-soft);
-  border-radius: 999px;
-}
-
-.report-action {
-  display: inline-flex;
-  gap: 2px;
-  align-items: center;
-  font-size: 12px;
-  color: var(--mb-accent);
-}
-
-.report-empty {
-  padding: 32px 16px;
-  text-align: center;
-}
-
-.report-empty__title {
-  margin: 0;
-  font-size: 14px;
-  font-weight: 500;
-  color: var(--mb-text-secondary);
-}
-
-.report-empty__desc {
-  margin: 6px 0 0;
-  font-size: 12px;
-  color: var(--mb-text-muted);
-}
-
-.report-empty__link {
-  display: inline-block;
-  margin-top: 10px;
-  font-size: 12px;
-  color: var(--mb-accent);
-}
-
-@media (max-width: 1320px) {
-  .report-stats {
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-  }
 }
 
 @media (max-width: 1080px) {
@@ -397,18 +299,6 @@ function resetFilters() {
 
   .toolbar__count {
     margin-left: 0;
-  }
-}
-
-@media (max-width: 720px) {
-  .report-card {
-    flex-wrap: wrap;
-    gap: 12px;
-  }
-
-  .report-side {
-    align-items: flex-start;
-    margin-left: 82px;
   }
 }
 </style>

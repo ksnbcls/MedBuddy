@@ -191,7 +191,7 @@ async function endConsultation() {
   })
 
   ended.value = true
-  ElMessage.success('问诊已结束，AI 问诊报告已生成')
+  ElMessage.success('问诊已完成，报告已提交医生审核')
   await router.push('/reports')
 }
 

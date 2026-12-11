@@ -14,6 +14,9 @@ const PatientHomeView = () => import('@/views/patient/PatientHomeView.vue')
 const PatientCasesView = () => import('@/views/patient/PatientCasesView.vue')
 const PatientReportsView = () => import('@/views/patient/PatientReportsView.vue')
 const PatientConsultationView = () => import('@/views/patient/PatientConsultationView.vue')
+const PatientMdtCenterView = () => import('@/views/patient/PatientMdtCenterView.vue')
+const PatientMdtRoomView = () => import('@/views/patient/PatientMdtRoomView.vue')
+const PatientDoctorsView = () => import('@/views/patient/PatientDoctorsView.vue')
 const AdminDashboardView = () => import('@/views/admin/AdminDashboardView.vue')
 const AdminUsersView = () => import('@/views/admin/AdminUsersView.vue')
 const AdminExpertsView = () => import('@/views/admin/AdminExpertsView.vue')
@@ -58,6 +61,24 @@ export const moduleRoutes = [
     },
   },
   {
+    path: 'mdt-center',
+    name: 'mdt-center',
+    component: PatientMdtCenterView,
+    meta: {
+      title: '会诊中心',
+      description: '查看会诊邀请、待参加会诊与历史会诊记录。',
+    },
+  },
+  {
+    path: 'mdt-room/:taskId',
+    name: 'patient-mdt-room',
+    component: PatientMdtRoomView,
+    meta: {
+      title: '会诊室',
+      description: '参与多学科视频会诊，查看会诊信息并与医生交流。',
+    },
+  },
+  {
     path: 'my-cases',
     name: 'my-cases',
     component: PatientCasesView,
@@ -73,6 +94,15 @@ export const moduleRoutes = [
     meta: {
       title: '我的报告',
       description: '查看自己的 AI 问诊报告与多学科会诊报告。',
+    },
+  },
+  {
+    path: 'my-doctors',
+    name: 'my-doctors',
+    component: PatientDoctorsView,
+    meta: {
+      title: '我的医生',
+      description: '管理已关联医生，查找医生并处理关联申请与邀请。',
     },
   },
   {
@@ -108,8 +138,8 @@ export const moduleRoutes = [
     name: 'report-review',
     component: ReportReviewView,
     meta: {
-      title: '会诊报告',
-      description: '审核会诊报告、综合意见与后续建议，完成签发。',
+      title: '报告审核',
+      description: '统一审核 AI 问诊报告与 MDT 会诊报告，完成签发发布。',
     },
   },
   // 保留备用：专家库暂不进入医生端菜单，页面路由保留
@@ -197,8 +227,11 @@ const ROUTE_ROLES = {
   experts: ['doctor'],
   home: ['patient'],
   consultation: ['patient'],
+  'mdt-center': ['patient'],
+  'mdt-room/:taskId': ['patient'],
   'my-cases': ['patient'],
   reports: ['patient'],
+  'my-doctors': ['patient'],
   profile: ['patient', 'doctor'],
   admin: ['admin'],
   users: ['admin'],

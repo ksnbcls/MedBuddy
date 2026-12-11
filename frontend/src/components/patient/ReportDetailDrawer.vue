@@ -1,114 +1,104 @@
 <script setup>
 import { computed } from 'vue'
-import { UserFilled } from '@element-plus/icons-vue'
-import StatusTag from '@/components/common/StatusTag.vue'
+import { useReportsStore } from '@/stores/reports'
 
 const props = defineProps({
-  modelValue: {
-    type: Boolean,
-    default: false,
-  },
-  report: {
-    type: Object,
-    default: null,
-  },
+  modelValue: { type: Boolean, default: false },
+  reportId: { type: String, default: '' },
+  patientId: { type: String, default: '' },
 })
 
 const emit = defineEmits(['update:modelValue'])
+const reportsStore = useReportsStore()
 
 const visible = computed({
   get: () => props.modelValue,
   set: (value) => emit('update:modelValue', value),
 })
+
+const report = computed(() =>
+  reportsStore.getPublishedReportById(props.reportId, props.patientId),
+)
+
+function typeLabel(type) {
+  return type === 'ai_consultation' ? 'AI 问诊报告' : 'MDT 会诊报告'
+}
 </script>
 
 <template>
-  <el-drawer v-model="visible" class="report-drawer" size="760px" :append-to-body="false">
+  <el-drawer v-model="visible" class="patient-report-drawer" size="760px" :append-to-body="false">
     <template #header>
       <div v-if="report" class="drawer-head">
-        <div class="drawer-head__main">
-          <h2 class="drawer-head__title">{{ report.name }}</h2>
-          <span class="drawer-head__meta">
-            {{ report.date }} · {{ report.type }} · {{ report.source }}
-          </span>
+        <div>
+          <h2>{{ report.title }}</h2>
+          <span>{{ report.reportId }} · {{ typeLabel(report.reportType) }}</span>
         </div>
-        <StatusTag :status="report.status" />
+        <el-tag type="success" effect="plain" round>已发布</el-tag>
+      </div>
+      <div v-else class="drawer-head">
+        <h2>报告详情</h2>
       </div>
     </template>
 
     <div v-if="report" class="drawer-body">
-      <section class="report-section">
-        <h3>基本报告信息</h3>
-        <div class="info-grid">
-          <div class="info-item">
-            <span>报告类型</span>
-            <strong>{{ report.type }}</strong>
-          </div>
-          <div class="info-item">
-            <span>报告日期</span>
-            <strong>{{ report.date }}</strong>
-          </div>
-          <div class="info-item">
-            <span>报告来源</span>
-            <strong>{{ report.source }}</strong>
-          </div>
-          <div class="info-item">
-            <span>报告状态</span>
-            <StatusTag :status="report.status" />
-          </div>
-          <div v-if="report.doctor" class="info-item">
-            <span>审核医生</span>
-            <strong>{{ report.doctor }}</strong>
-          </div>
-          <div v-if="report.reviewedAt" class="info-item">
-            <span>审核时间</span>
-            <strong>{{ report.reviewedAt }}</strong>
-          </div>
+      <div class="info-grid">
+        <div class="info-item">
+          <span>报告类型</span>
+          <strong>{{ typeLabel(report.reportType) }}</strong>
         </div>
-      </section>
+        <div class="info-item">
+          <span>报告版本</span>
+          <strong>v{{ report.version }}</strong>
+        </div>
+        <div class="info-item">
+          <span>签发时间</span>
+          <strong>{{ report.publishedAt }}</strong>
+        </div>
+        <div class="info-item">
+          <span>签发医生</span>
+          <strong>{{ report.reviewerId || '—' }}</strong>
+        </div>
+      </div>
 
-      <section class="report-section">
+      <section class="content-block">
         <h3>报告摘要</h3>
-        <p class="report-text">{{ report.summary }}</p>
+        <p>{{ report.content.summary }}</p>
       </section>
 
-      <section v-if="report.participants?.length" class="report-section">
-        <h3>参与会诊专家</h3>
-        <div class="tag-row">
-          <el-tag v-for="item in report.participants" :key="item" size="small" effect="plain" round>
-            {{ item }}
-          </el-tag>
-        </div>
-      </section>
-
-      <section class="report-section">
-        <h3>AI 辅助建议</h3>
-        <ul class="advice-list">
-          <li v-for="item in report.aiAdvice" :key="item">{{ item }}</li>
-        </ul>
-        <p class="section-note">AI 内容仅作辅助参考，不替代医生诊断。</p>
-      </section>
-
-      <section v-if="report.doctorOpinion" class="report-section">
-        <h3>医生审核意见</h3>
-        <div class="doctor-block">
-          <div class="block-head">
-            <span class="block-icon"><el-icon><UserFilled /></el-icon></span>
-            <span class="block-title">{{ report.doctor || '接诊医生' }}</span>
-            <span v-if="report.reviewedAt" class="block-meta">审核于 {{ report.reviewedAt }}</span>
-          </div>
-          <p class="block-text">{{ report.doctorOpinion }}</p>
-        </div>
-      </section>
-
-      <section class="report-section">
-        <h3>后续健康建议</h3>
-        <ul class="advice-list">
-          <li v-for="item in report.followUp" :key="item">{{ item }}</li>
+      <section v-for="section in report.content.sections" :key="section.key">
+        <h3>{{ section.title }}</h3>
+        <ul>
+          <li v-for="item in section.items" :key="item">{{ item }}</li>
         </ul>
       </section>
 
-      <p class="drawer-note">以上报告内容为虚构演示数据，不作为真实诊疗依据。</p>
+      <section v-if="report.content.advice.length">
+        <h3>医生建议</h3>
+        <ul>
+          <li v-for="item in report.content.advice" :key="item">{{ item }}</li>
+        </ul>
+      </section>
+
+      <section>
+        <h3>结论</h3>
+        <p class="content-text">{{ report.content.conclusion }}</p>
+      </section>
+
+      <section v-if="report.content.followUp.length">
+        <h3>随访计划</h3>
+        <ul>
+          <li v-for="item in report.content.followUp" :key="item">{{ item }}</li>
+        </ul>
+      </section>
+
+      <p class="drawer-note">
+        该报告已由医生审核并正式签发。AI 内部推理、医生审核意见与内部操作记录不会向患者展示。
+      </p>
+    </div>
+
+    <div v-else class="report-unavailable">
+      <p>该报告尚未正式签发，或不属于当前患者，暂不可查看完整内容。</p>
+      <el-button type="primary" plain @click="visible = false">返回报告列表</el-button>
     </div>
   </el-drawer>
 </template>
@@ -121,19 +111,14 @@ const visible = computed({
   justify-content: space-between;
 }
 
-.drawer-head__main {
-  min-width: 0;
-}
-
-.drawer-head__title {
+.drawer-head h2 {
   margin: 0;
   font-size: 17px;
   font-weight: 600;
-  line-height: 1.4;
   color: var(--mb-text);
 }
 
-.drawer-head__meta {
+.drawer-head span {
   display: block;
   margin-top: 4px;
   font-size: 12px;
@@ -143,14 +128,7 @@ const visible = computed({
 .drawer-body {
   display: flex;
   flex-direction: column;
-  gap: 18px;
-}
-
-.report-section h3 {
-  margin: 0 0 8px;
-  font-size: 14px;
-  font-weight: 600;
-  color: var(--mb-text);
+  gap: 16px;
 }
 
 .info-grid {
@@ -163,7 +141,6 @@ const visible = computed({
   display: flex;
   flex-direction: column;
   gap: 4px;
-  align-items: flex-start;
 }
 
 .info-item span {
@@ -177,91 +154,50 @@ const visible = computed({
   color: var(--mb-text);
 }
 
-.report-text {
-  margin: 0;
-  font-size: 13px;
-  line-height: 1.8;
-  color: var(--mb-text-secondary);
-}
-
-.tag-row {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-}
-
-.advice-list {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  margin: 0;
-  padding-left: 18px;
-  font-size: 13px;
-  line-height: 1.8;
-  color: var(--mb-text-secondary);
-  list-style: disc;
-}
-
-.section-note {
-  margin: 8px 0 0;
-  font-size: 11px;
-  color: var(--mb-text-muted);
-}
-
-.doctor-block {
-  padding: 14px 16px;
-  background-color: var(--mb-surface-muted);
-  border: 1px solid var(--mb-border);
-  border-left: 3px solid var(--mb-border-strong);
-  border-radius: var(--mb-radius-control);
-}
-
-.block-head {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-  align-items: center;
-  margin-bottom: 8px;
-}
-
-.block-icon {
-  display: inline-flex;
-  flex: none;
-  align-items: center;
-  justify-content: center;
-  width: 24px;
-  height: 24px;
-  font-size: 13px;
-  color: var(--mb-text-secondary);
-  background-color: var(--mb-surface);
-  border-radius: 7px;
-}
-
-.block-title {
-  font-size: 13px;
+h3 {
+  margin: 0 0 8px;
+  font-size: 14px;
   font-weight: 600;
   color: var(--mb-text);
 }
 
-.block-meta {
-  margin-left: auto;
-  font-size: 11px;
-  color: var(--mb-text-muted);
-}
-
-.block-text {
+p,
+ul {
   margin: 0;
   font-size: 13px;
   line-height: 1.8;
   color: var(--mb-text-secondary);
 }
 
+ul {
+  padding-left: 18px;
+}
+
+.content-block {
+  padding: 12px 14px;
+  background-color: var(--mb-surface-muted);
+  border-radius: var(--mb-radius-control);
+}
+
+.content-text {
+  white-space: pre-wrap;
+}
+
 .drawer-note {
-  margin: 0;
   padding-top: 12px;
   font-size: 12px;
   color: var(--mb-text-muted);
   border-top: 1px solid var(--mb-border);
+}
+
+.report-unavailable {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  align-items: flex-start;
+  padding: 24px 0;
+  font-size: 13px;
+  color: var(--mb-text-muted);
 }
 
 @media (max-width: 640px) {

@@ -1,182 +1,215 @@
-import { describe, expect, it, vi } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
-import ElementPlus from 'element-plus'
+import { createPinia, setActivePinia } from 'pinia'
+import ElementPlus, { ElMessageBox } from 'element-plus'
 import * as ElementPlusIconsVue from '@element-plus/icons-vue'
 
 import ReportReviewView from '../views/doctor/ReportReviewView.vue'
-import { reports } from '../mock/doctor/reports'
+import { useReportsStore } from '../stores/reports'
 
 function mountView() {
-  return mount(ReportReviewView, {
+  const pinia = createPinia()
+  setActivePinia(pinia)
+  const wrapper = mount(ReportReviewView, {
     global: {
-      plugins: [ElementPlus],
+      plugins: [pinia, ElementPlus],
       components: { ...ElementPlusIconsVue },
     },
   })
+  return { wrapper, pinia }
 }
 
-async function openDetailOfRow(wrapper, rowIndex) {
-  const row = wrapper.findAll('.el-table__row')[rowIndex]
-  const buttons = row.findAll('button')
-  await buttons[buttons.length - 1].trigger('click')
-  await flushPromises()
+function rowByTitle(wrapper, title) {
+  return wrapper.findAll('.el-table__row').find((row) => row.text().includes(title))
 }
 
 function findDrawerButton(wrapper, label) {
-  return wrapper.findAll('.el-drawer button').find((button) => button.text() === label)
+  return wrapper
+    .findAll('.report-review-drawer button, .el-drawer button')
+    .find((button) => button.text() === label)
 }
 
-async function reviewWith(wrapper, decision, opinion) {
-  await wrapper.find('.el-drawer textarea').setValue(opinion)
-  await flushPromises()
-  await findDrawerButton(wrapper, decision).trigger('click')
-  await flushPromises()
-}
+describe('医生端统一报告审核', () => {
+  beforeEach(() => {
+    window.localStorage.clear()
+  })
 
-describe('ReportReviewView 会诊报告', () => {
-  it('渲染统计卡与第一页会诊报告列表', async () => {
-    const wrapper = mountView()
+  it('展示 AI 问诊与 MDT 会诊两个 Tab，并按类型隔离', async () => {
+    const { wrapper } = mountView()
     await flushPromises()
 
-    expect(wrapper.text()).toContain('会诊报告')
-    expect(wrapper.text()).toContain('审核会诊报告、综合意见与后续建议')
+    const tabs = wrapper.findAll('.report-tab')
+    expect(tabs).toHaveLength(2)
+    expect(tabs[0].text()).toContain('AI 问诊报告')
+    expect(tabs[1].text()).toContain('MDT 会诊报告')
+    expect(wrapper.findAll('.stat-card')).toHaveLength(4)
 
-    const cards = wrapper.findAll('.stat-card')
-    expect(cards).toHaveLength(4)
-    expect(cards[0].text()).toContain('会诊报告总数')
-    expect(cards[0].text()).toContain('5')
-    expect(cards[1].text()).toContain('待审核')
-    expect(cards[1].text()).toContain('2')
-    expect(cards[2].text()).toContain('已通过')
-    expect(cards[3].text()).toContain('已驳回')
+    const aiTitles = wrapper.findAll('.report-title').map((item) => item.text())
+    expect(aiTitles.some((title) => title.includes('AI 问诊报告'))).toBe(true)
+
+    await tabs[1].trigger('click')
+    await flushPromises()
+    const mdtTitles = wrapper.findAll('.report-title').map((item) => item.text())
+    expect(mdtTitles.some((title) => title.includes('多学科会诊报告'))).toBe(true)
+    expect(mdtTitles.some((title) => title.includes('AI 问诊报告'))).toBe(false)
+    expect(wrapper.text()).toContain('会诊任务')
+  })
+
+  it('支持状态筛选并动态计算统计', async () => {
+    const { wrapper } = mountView()
+    await flushPromises()
+
+    const select = wrapper.findAllComponents({ name: 'ElSelect' })[0]
+    select.vm.$emit('update:modelValue', 'pending_review')
+    await flushPromises()
 
     const rows = wrapper.findAll('.el-table__row')
-    expect(rows).toHaveLength(4)
-    expect(rows[0].text()).toContain('CR-20261207-01')
-    expect(rows[0].text()).toContain('张明远')
-    expect(rows[0].text()).toContain('MDT-20261207-01')
-    expect(rows[0].text()).toContain('待审核')
+    expect(rows.length).toBeGreaterThan(0)
+    rows.forEach((row) => expect(row.text()).toContain('待审核'))
   })
 
-  it('支持关键词搜索（编号 / 名称 / 患者）', async () => {
-    const wrapper = mountView()
-    await flushPromises()
-
-    const search = wrapper.find('.toolbar__search input')
-
-    await search.setValue('肺结节')
-    await flushPromises()
-    expect(wrapper.findAll('.el-table__row')).toHaveLength(1)
-    expect(wrapper.text()).toContain('CR-20261205-02')
-
-    await search.setValue('CR-20261207-02')
-    await flushPromises()
-    expect(wrapper.findAll('.el-table__row')).toHaveLength(1)
-    expect(wrapper.text()).toContain('慢性肾病水肿多学科会诊报告')
-  })
-
-  it('支持按审核状态筛选', async () => {
-    const wrapper = mountView()
-    await flushPromises()
-
-    wrapper.findComponent({ name: 'ElSelect' }).vm.$emit('update:modelValue', '待审核')
-    await flushPromises()
-    expect(wrapper.findAll('.el-table__row')).toHaveLength(2)
-
-    wrapper.findComponent({ name: 'ElSelect' }).vm.$emit('update:modelValue', '已驳回')
-    await flushPromises()
-    const rows = wrapper.findAll('.el-table__row')
-    expect(rows).toHaveLength(1)
-    expect(rows[0].text()).toContain('CR-20261204-01')
-  })
-
-  it('点击查看详情打开抽屉并展示会诊报告内容', async () => {
-    const wrapper = mountView()
-    await flushPromises()
-
-    await openDetailOfRow(wrapper, 0)
-
-    const drawer = wrapper.find('.el-drawer')
-    expect(drawer.exists()).toBe(true)
-    expect(drawer.text()).toContain('胸闷待查多学科会诊报告')
-    expect(drawer.text()).toContain('张明远')
-    expect(drawer.text()).toContain('主诉及会诊摘要')
-    expect(drawer.text()).toContain('参与专家')
-    expect(drawer.text()).toContain('专科智能体意见')
-    expect(drawer.text()).toContain('医生讨论要点')
-    expect(drawer.text()).toContain('综合会诊结论')
-    expect(drawer.text()).toContain('风险提示')
-    expect(drawer.text()).toContain('随访建议')
-    expect(drawer.text()).toContain('审核意见')
-    expect(drawer.text()).not.toContain('检查结果')
-  })
-
-  it('填写意见后可审核通过，统计与详情同步更新', async () => {
-    const wrapper = mountView()
-    await flushPromises()
-
-    await openDetailOfRow(wrapper, 0)
-    await reviewWith(wrapper, '审核通过', '会诊结论与临床相符，同意签发。')
-
-    await vi.waitFor(() => {
-      expect(wrapper.find('.el-drawer').text()).toContain('已完成审核')
+  it('只展示当前医生报告与公共报告，并支持认领', async () => {
+    const { wrapper, pinia } = mountView()
+    const store = useReportsStore(pinia)
+    const otherReport = store.createReport({
+      reportType: 'ai_consultation',
+      patientId: 'P20260001',
+      reviewerId: 'D02',
+      sourceId: 'CONSULT-OTHER',
+      title: '其他医生的报告',
+      content: { summary: '其他医生负责' },
     })
-
-    const drawerText = wrapper.find('.el-drawer').text()
-    expect(drawerText).toContain('已通过')
-    expect(drawerText).toContain('会诊结论与临床相符，同意签发。')
-
-    expect(wrapper.findAll('.stat-card')[1].text()).toContain('1')
-    expect(wrapper.findAll('.stat-card')[2].text()).toContain('3')
-    expect(findDrawerButton(wrapper, '审核通过')).toBeUndefined()
-  })
-
-  it('填写意见后可审核驳回，统计同步更新', async () => {
-    const wrapper = mountView()
     await flushPromises()
 
-    await openDetailOfRow(wrapper, 1)
-    await reviewWith(wrapper, '审核驳回', '缺少 eGFR 记录，请补充后重新提交会诊。')
+    expect(wrapper.text()).not.toContain('其他医生的报告')
+    expect(otherReport.reviewerId).toBe('D02')
 
-    await vi.waitFor(() => {
-      expect(wrapper.find('.el-drawer').text()).toContain('已完成审核')
+    const publicRow = wrapper.findAll('.el-table__row').find((row) => row.text().includes('公共队列'))
+    expect(publicRow).toBeTruthy()
+    const confirmSpy = vi.spyOn(ElMessageBox, 'confirm').mockResolvedValue('confirm')
+    await publicRow
+      .findAll('button')
+      .find((button) => button.text() === '认领报告')
+      .trigger('click')
+    await flushPromises()
+
+    expect(confirmSpy).toHaveBeenCalled()
+    expect(wrapper.text()).not.toContain('公共队列')
+    confirmSpy.mockRestore()
+  })
+
+  it('完成开始审核、编辑、通过和签发，发布后只读', async () => {
+    const { wrapper, pinia } = mountView()
+    const store = useReportsStore(pinia)
+    const report = store.createReport({
+      reportType: 'ai_consultation',
+      patientId: 'P20260001',
+      reviewerId: 'D01',
+      sourceId: 'CONSULT-FLOW',
+      title: '流程测试 AI 报告',
+      content: { summary: '原始总结', advice: ['原始建议'], conclusion: '原始结论' },
     })
-
-    const drawerText = wrapper.find('.el-drawer').text()
-    expect(drawerText).toContain('已驳回')
-    expect(drawerText).toContain('缺少 eGFR 记录')
-
-    expect(wrapper.findAll('.stat-card')[3].text()).toContain('2')
-    expect(wrapper.findAll('.stat-card')[1].text()).toContain('1')
-  })
-
-  it('审核意见为空时不能提交', async () => {
-    const wrapper = mountView()
     await flushPromises()
 
-    await openDetailOfRow(wrapper, 0)
+    await rowByTitle(wrapper, '流程测试 AI 报告')
+      .findAll('button')
+      .find((button) => button.text() === '查看详情')
+      .trigger('click')
+    await flushPromises()
+
+    await findDrawerButton(wrapper, '开始审核').trigger('click')
+    await flushPromises()
+    expect(report.status).toBe('reviewing')
+
+    await findDrawerButton(wrapper, '编辑报告').trigger('click')
+    await flushPromises()
+    const summaryInput = wrapper.find('.edit-form textarea')
+    await summaryInput.setValue('医生修改后的总结')
+    await findDrawerButton(wrapper, '保存修改').trigger('click')
+    await flushPromises()
+    expect(report.version).toBe(2)
+    expect(report.content.summary).toBe('医生修改后的总结')
+
+    const confirmSpy = vi.spyOn(ElMessageBox, 'confirm').mockResolvedValue('confirm')
     await findDrawerButton(wrapper, '审核通过').trigger('click')
     await flushPromises()
+    expect(report.status).toBe('approved')
 
-    expect(wrapper.find('.el-drawer').text()).toContain('请填写审核意见后再提交')
-    expect(wrapper.findAll('.stat-card')[1].text()).toContain('2')
-    expect(findDrawerButton(wrapper, '审核通过')).toBeTruthy()
+    await findDrawerButton(wrapper, '签发发布').trigger('click')
+    await flushPromises()
+    expect(report.status).toBe('published')
+    expect(report.publishedAt).toBeTruthy()
+    expect(findDrawerButton(wrapper, '编辑报告')).toBeUndefined()
+    expect(wrapper.text()).toContain('报告已发布，内容只读')
+    expect(confirmSpy).toHaveBeenCalledTimes(2)
   })
 
-  it('已审核报告禁止重复审核', async () => {
-    const wrapper = mountView()
+  it('退回必须填写原因，修改后可重新提交并保留历史', async () => {
+    const { wrapper, pinia } = mountView()
+    const store = useReportsStore(pinia)
+    const report = store.createReport({
+      reportType: 'mdt_consultation',
+      patientId: 'P20260001',
+      doctorId: 'D01',
+      reviewerId: 'D01',
+      sourceId: 'MDT-RETURN-TEST',
+      title: '退回流程 MDT 报告',
+      content: { summary: '原始总结' },
+    })
     await flushPromises()
 
-    wrapper.findComponent({ name: 'ElSelect' }).vm.$emit('update:modelValue', '已通过')
+    await wrapper.findAll('.report-tab')[1].trigger('click')
+    await flushPromises()
+    await rowByTitle(wrapper, '退回流程 MDT 报告')
+      .findAll('button')
+      .find((button) => button.text() === '查看详情')
+      .trigger('click')
+    await flushPromises()
+    await findDrawerButton(wrapper, '开始审核').trigger('click')
     await flushPromises()
 
-    await openDetailOfRow(wrapper, 0)
+    const promptSpy = vi
+      .spyOn(ElMessageBox, 'prompt')
+      .mockResolvedValue({ value: '需要补充检查依据' })
+    await findDrawerButton(wrapper, '退回修改').trigger('click')
+    await flushPromises()
+    expect(promptSpy).toHaveBeenCalled()
+    expect(report.status).toBe('returned')
+    expect(report.returnReason).toContain('补充检查依据')
 
-    const drawerText = wrapper.find('.el-drawer').text()
-    expect(drawerText).toContain('已完成审核')
-    expect(drawerText).toContain('不可重复审核')
-    expect(findDrawerButton(wrapper, '审核通过')).toBeUndefined()
-    expect(findDrawerButton(wrapper, '审核驳回')).toBeUndefined()
-    expect(reports.find((item) => item.id === 'CR-20261206-01').status).toBe('已通过')
+    await findDrawerButton(wrapper, '编辑报告').trigger('click')
+    await wrapper.find('.edit-form textarea').setValue('修订后的总结')
+    await findDrawerButton(wrapper, '保存修改').trigger('click')
+    await flushPromises()
+    expect(report.version).toBe(2)
+
+    await findDrawerButton(wrapper, '重新提交审核').trigger('click')
+    await flushPromises()
+    expect(report.status).toBe('pending_review')
+    expect(report.history.map((item) => item.action)).toContain('returned')
+    expect(report.history.map((item) => item.action)).toContain('resubmitted')
+  })
+
+  it('已发布报告只读，且展示统一报告来源与历史', async () => {
+    const { wrapper } = mountView()
+    await flushPromises()
+
+    await wrapper.findAll('.report-tab')[1].trigger('click')
+    await flushPromises()
+
+    const publishedRow = wrapper.findAll('.el-table__row').find((row) => row.text().includes('已发布'))
+    expect(publishedRow).toBeTruthy()
+    await publishedRow
+      .findAll('button')
+      .find((button) => button.text() === '查看详情')
+      .trigger('click')
+    await flushPromises()
+
+    const drawer = wrapper.find('.el-drawer')
+    expect(drawer.text()).toContain('来源记录')
+    expect(drawer.text()).toContain('版本与操作历史')
+    expect(drawer.text()).toContain('已发布')
+    expect(findDrawerButton(wrapper, '编辑报告')).toBeUndefined()
+    expect(findDrawerButton(wrapper, '签发发布')).toBeUndefined()
   })
 })

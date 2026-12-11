@@ -139,6 +139,8 @@ export const mdtTasks = [
     patientId: 'P20260005',
     topic: '慢性肾脏病合并高血压的用药调整',
     status: '已完成',
+    reportId: 'RPT-MDT-MDT-20261207-02',
+    reportStatus: 'pending_review',
     stage: 5,
     initiatorId: 'D01',
     endedAt: '2026-12-07 10:45',

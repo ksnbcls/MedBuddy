@@ -1,161 +1,222 @@
-import { describe, expect, it, vi } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
-import ElementPlus from 'element-plus'
+import { createPinia, setActivePinia } from 'pinia'
+import ElementPlus, { ElMessageBox } from 'element-plus'
 import * as ElementPlusIconsVue from '@element-plus/icons-vue'
 
 import PatientsView from '../views/doctor/PatientsView.vue'
-import { patients } from '../mock/doctor/patients'
+import { currentDoctorId } from '../mock/doctor/mdtRooms'
+import { useDoctorRelationsStore } from '../stores/doctorRelations'
 
 function mountView() {
-  return mount(PatientsView, {
+  const pinia = createPinia()
+  setActivePinia(pinia)
+  const wrapper = mount(PatientsView, {
     global: {
-      plugins: [ElementPlus],
+      plugins: [pinia, ElementPlus],
       components: { ...ElementPlusIconsVue },
     },
   })
+  return { wrapper, pinia }
 }
 
-async function openDetailOfFirstPatient(wrapper) {
-  const firstRow = wrapper.findAll('.el-table__row')[0]
-  const buttons = firstRow.findAll('button')
-  await buttons[buttons.length - 1].trigger('click')
-  await flushPromises()
+function switchTab(wrapper, label) {
+  return wrapper
+    .findAll('.patient-tab')
+    .find((item) => item.text().includes(label))
+    .trigger('click')
 }
 
-describe('PatientsView 患者管理', () => {
-  it('渲染页面标题、统计卡与第一页患者数据', async () => {
-    const wrapper = mountView()
-    await flushPromises()
+function rowByPatient(wrapper, name) {
+  return wrapper.findAll('.el-table__row').find((row) => row.text().includes(name))
+}
 
-    expect(wrapper.text()).toContain('患者管理')
-    expect(wrapper.text()).toContain('管理患者基本资料、健康档案及历史诊疗记录')
-    expect(wrapper.findAll('.stat-card')).toHaveLength(4)
-    expect(wrapper.text()).toContain('患者总数')
-    expect(wrapper.text()).toContain('正常患者')
-    expect(wrapper.text()).toContain('重点关注')
-    expect(wrapper.text()).toContain('待随访患者')
-
-    const rows = wrapper.findAll('.el-table__row')
-    expect(rows).toHaveLength(8)
-    expect(rows[0].text()).toContain(patients[0].name)
-    expect(rows[0].text()).toContain(patients[0].id)
+describe('PatientsView 患者管理（医患关联）', () => {
+  beforeEach(() => {
+    window.localStorage.clear()
   })
 
-  it('支持按姓名和患者编号实时搜索', async () => {
-    const wrapper = mountView()
+  it('我的患者仅展示已关联患者', async () => {
+    const { wrapper } = mountView()
     await flushPromises()
+
+    const tabs = wrapper.findAll('.patient-tab')
+    expect(tabs[0].text()).toContain('我的患者')
+    expect(tabs[1].text()).toContain('查找患者')
+    expect(tabs[2].text()).toContain('关联申请')
+
+    expect(wrapper.findAll('.stat-card')).toHaveLength(4)
+    expect(wrapper.text()).toContain('我的患者')
+    expect(wrapper.findAll('.el-table__row')).toHaveLength(3)
+    expect(wrapper.text()).toContain('张明远')
+    expect(wrapper.text()).toContain('李秀兰')
+    expect(wrapper.text()).toContain('刘桂芳')
+    expect(wrapper.text()).toContain('已关联')
+    expect(wrapper.text()).not.toContain('王建国')
+  })
+
+  it('支持按姓名和编号查找患者', async () => {
+    const { wrapper } = mountView()
+    await flushPromises()
+
+    await switchTab(wrapper, '查找患者')
+    await flushPromises()
+    expect(wrapper.findAll('.el-table__row')).toHaveLength(12)
 
     const search = wrapper.find('.toolbar__search input')
-
-    await search.setValue('张明远')
+    await search.setValue('王建国')
     await flushPromises()
     expect(wrapper.findAll('.el-table__row')).toHaveLength(1)
-    expect(wrapper.text()).toContain('张明远')
-    expect(wrapper.text()).not.toContain('李秀兰')
 
-    await search.setValue('P20260012')
+    await search.setValue('P20260005')
     await flushPromises()
     expect(wrapper.findAll('.el-table__row')).toHaveLength(1)
-    expect(wrapper.text()).toContain('徐美玲')
+    expect(wrapper.text()).toContain('周志强')
   })
 
-  it('支持按患者状态筛选', async () => {
-    const wrapper = mountView()
+  it('可以搜索患者并发送关联邀请', async () => {
+    const { wrapper, pinia } = mountView()
     await flushPromises()
 
-    wrapper.findComponent({ name: 'ElSelect' }).vm.$emit('update:modelValue', '重点关注')
+    await switchTab(wrapper, '查找患者')
+    await wrapper.find('.toolbar__search input').setValue('周志强')
     await flushPromises()
 
-    const rows = wrapper.findAll('.el-table__row')
-    expect(rows).toHaveLength(3)
-    rows.forEach((row) => {
-      expect(row.text()).toContain('重点关注')
-    })
+    const promptSpy = vi.spyOn(ElMessageBox, 'prompt').mockResolvedValue({ value: '欢迎加入随访' })
+    await rowByPatient(wrapper, '周志强')
+      .findAll('button')
+      .find((item) => item.text() === '邀请关联')
+      .trigger('click')
+    await flushPromises()
+
+    expect(promptSpy).toHaveBeenCalled()
+    const relation = useDoctorRelationsStore(pinia).latestForDoctor('P20260005', currentDoctorId)
+    expect(relation.status).toBe('pending')
+    expect(relation.initiator).toBe('doctor')
+    expect(relation.message).toBe('欢迎加入随访')
+
+    expect(rowByPatient(wrapper, '周志强').text()).toContain('待审核')
+    expect(rowByPatient(wrapper, '周志强').text()).toContain('邀请待处理')
   })
 
-  it('分页可以切换到第二页', async () => {
-    const wrapper = mountView()
+  it('可以接收患者申请并加入我的患者', async () => {
+    const { wrapper, pinia } = mountView()
     await flushPromises()
 
-    expect(wrapper.findAll('.el-table__row')).toHaveLength(8)
+    await switchTab(wrapper, '关联申请')
+    await flushPromises()
+    expect(wrapper.text()).toContain('收到的申请')
+    expect(wrapper.text()).toContain('王建国')
+    expect(wrapper.text()).toContain('近期血糖控制欠佳')
 
-    await wrapper.find('.btn-next').trigger('click')
+    const confirmSpy = vi.spyOn(ElMessageBox, 'confirm').mockResolvedValue('confirm')
+    await rowByPatient(wrapper, '王建国')
+      .findAll('button')
+      .find((item) => item.text() === '接受')
+      .trigger('click')
     await flushPromises()
 
+    expect(confirmSpy).toHaveBeenCalled()
+    expect(
+      useDoctorRelationsStore(pinia).relations.find((item) => item.id === 'R-20261210-01').status,
+    ).toBe('accepted')
+
+    await switchTab(wrapper, '我的患者')
+    await flushPromises()
     expect(wrapper.findAll('.el-table__row')).toHaveLength(4)
-    expect(wrapper.text()).toContain('徐美玲')
+    expect(wrapper.text()).toContain('王建国')
   })
 
-  it('点击查看详情可以打开抽屉并切换四个 Tab', async () => {
-    const wrapper = mountView()
+  it('可以拒绝患者申请', async () => {
+    const { wrapper, pinia } = mountView()
     await flushPromises()
 
-    await openDetailOfFirstPatient(wrapper)
+    await switchTab(wrapper, '关联申请')
+    const confirmSpy = vi.spyOn(ElMessageBox, 'confirm').mockResolvedValue('confirm')
+    await rowByPatient(wrapper, '王建国')
+      .findAll('button')
+      .find((item) => item.text() === '拒绝')
+      .trigger('click')
+    await flushPromises()
+
+    expect(confirmSpy).toHaveBeenCalled()
+    expect(
+      useDoctorRelationsStore(pinia).relations.find((item) => item.id === 'R-20261210-01').status,
+    ).toBe('rejected')
+    expect(rowByPatient(wrapper, '王建国').text()).toContain('已拒绝')
+  })
+
+  it('可以撤销自己发出的待处理邀请', async () => {
+    const { wrapper, pinia } = mountView()
+    await flushPromises()
+
+    await switchTab(wrapper, '关联申请')
+    expect(wrapper.text()).toContain('我发出的邀请')
+    expect(wrapper.text()).toContain('陈晓梅')
+
+    const confirmSpy = vi.spyOn(ElMessageBox, 'confirm').mockResolvedValue('confirm')
+    await rowByPatient(wrapper, '陈晓梅')
+      .findAll('button')
+      .find((item) => item.text() === '撤销邀请')
+      .trigger('click')
+    await flushPromises()
+
+    expect(confirmSpy).toHaveBeenCalled()
+    expect(
+      useDoctorRelationsStore(pinia).relations.find((item) => item.id === 'R-20261210-02').status,
+    ).toBe('cancelled')
+    expect(rowByPatient(wrapper, '陈晓梅').text()).toContain('已撤销')
+  })
+
+  it('重复邀请不会创建新的关联记录', async () => {
+    const { wrapper, pinia } = mountView()
+    await flushPromises()
+
+    await switchTab(wrapper, '查找患者')
+    await wrapper.find('.toolbar__search input').setValue('陈晓梅')
+    await flushPromises()
+
+    expect(rowByPatient(wrapper, '陈晓梅').text()).toContain('邀请待处理')
+    expect(
+      rowByPatient(wrapper, '陈晓梅')
+        .findAll('button')
+        .some((item) => item.text() === '邀请关联'),
+    ).toBe(false)
+
+    const before = useDoctorRelationsStore(pinia).relations.length
+    useDoctorRelationsStore(pinia).invitePatient({
+      doctorId: currentDoctorId,
+      patientId: 'P20260004',
+    })
+    expect(useDoctorRelationsStore(pinia).relations).toHaveLength(before)
+  })
+
+  it('不同医生之间的患者与申请数据相互隔离', () => {
+    const pinia = createPinia()
+    setActivePinia(pinia)
+    const store = useDoctorRelationsStore(pinia)
+
+    expect(store.getAcceptedPatients(currentDoctorId)).toHaveLength(3)
+    expect(store.getAcceptedPatients('D02')).toHaveLength(0)
+    expect(store.getReceivedApplications('D02')).toHaveLength(0)
+    expect(store.getOutgoingInvitations('D02')).toHaveLength(0)
+  })
+
+  it('保留患者详情查看，且不再提供新增患者入口', async () => {
+    const { wrapper } = mountView()
+    await flushPromises()
+
+    expect(wrapper.text()).not.toContain('新增患者')
+
+    await rowByPatient(wrapper, '张明远')
+      .findAll('button')
+      .find((item) => item.text() === '查看详情')
+      .trigger('click')
+    await flushPromises()
 
     const drawer = wrapper.find('.el-drawer')
     expect(drawer.exists()).toBe(true)
-    expect(drawer.text()).toContain(patients[0].name)
-    expect(drawer.text()).toContain(patients[0].id)
-    expect(drawer.text()).toContain(patients[0].status)
-
-    const tabs = drawer.findAll('.el-tabs__item')
-    expect(tabs.map((tab) => tab.text())).toEqual([
-      '基本信息',
-      '健康档案',
-      '历史病例',
-      'AI 会诊记录',
-    ])
-
-    expect(drawer.text()).toContain('172 cm')
-
-    await tabs[1].trigger('click')
-    await flushPromises()
-    expect(drawer.text()).toContain('既往病史')
-    expect(drawer.text()).toContain('高血压（2018 年确诊）')
-    expect(drawer.text()).toContain('青霉素过敏')
-
-    await tabs[2].trigger('click')
-    await flushPromises()
-    expect(drawer.text()).toContain('胸闷待查')
-    expect(drawer.text()).toContain('冠状动脉粥样硬化性心脏病？')
-
-    await tabs[3].trigger('click')
-    await flushPromises()
-    expect(drawer.text()).toContain('MDT-20261205-01')
-    expect(drawer.text()).toContain('分诊智能体')
-    expect(drawer.text()).toContain('综合建议')
-  })
-
-  it('新增患者表单具备校验，提交后加入本地列表', async () => {
-    const wrapper = mountView()
-    await flushPromises()
-
-    await wrapper.find('.page-header__actions button').trigger('click')
-    await flushPromises()
-
-    const saveButton = wrapper
-      .findAll('.el-dialog__footer button')
-      .find((button) => button.text() === '保存')
-    expect(saveButton).toBeTruthy()
-
-    // 空表单提交触发校验（Element Plus 的错误文案有 100ms 防抖）
-    await saveButton.trigger('click')
-    await vi.waitFor(() => {
-      expect(wrapper.text()).toContain('请输入患者姓名')
-    })
-    expect(wrapper.findAll('.el-table__row')).toHaveLength(8)
-
-    await wrapper.find('input[placeholder="请输入患者姓名"]').setValue('测试患者')
-    await wrapper.find('input[placeholder="请输入 11 位手机号"]').setValue('13900001111')
-    await flushPromises()
-
-    await saveButton.trigger('click')
-    await vi.waitFor(() => {
-      expect(wrapper.findAll('.el-table__row')[0].text()).toContain('测试患者')
-    })
-
-    const rows = wrapper.findAll('.el-table__row')
-    expect(rows[0].text()).toContain('P20260013')
-    expect(wrapper.findAll('.stat-card')[0].text()).toContain('13')
+    expect(drawer.text()).toContain('张明远')
+    expect(drawer.text()).toContain('P20260001')
   })
 })

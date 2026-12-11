@@ -1,146 +1,153 @@
-import { describe, expect, it } from 'vitest'
+import { beforeEach, describe, expect, it } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import ElementPlus from 'element-plus'
 import * as ElementPlusIconsVue from '@element-plus/icons-vue'
 
 import PatientReportsView from '../views/patient/PatientReportsView.vue'
+import router from '../router'
 import { useAuthStore } from '../stores/auth'
 import { useReportsStore } from '../stores/reports'
 
-function mountView() {
+if (typeof window !== 'undefined') {
+  window.scrollTo = () => {}
+}
+
+async function mountView() {
   const pinia = createPinia()
   setActivePinia(pinia)
   useAuthStore(pinia).login({ account: '13800002048', password: '123456' })
+  await router.push('/reports')
+  await flushPromises()
 
-  return mount(PatientReportsView, {
+  const wrapper = mount(PatientReportsView, {
     global: {
-      plugins: [pinia, ElementPlus],
+      plugins: [pinia, router, ElementPlus],
       components: { ...ElementPlusIconsVue },
     },
   })
+  await flushPromises()
+  return { wrapper, pinia }
 }
 
-describe('患者端我的报告', () => {
-  it('展示问诊/会诊报告统计与报告列表', async () => {
-    const wrapper = mountView()
-    await flushPromises()
+function rowByTitle(wrapper, title) {
+  return wrapper.findAll('.el-table__row').find((row) => row.text().includes(title))
+}
+
+describe('患者端我的报告（统一报告 Store）', () => {
+  beforeEach(() => {
+    window.localStorage.clear()
+  })
+
+  it('展示患者自己的 AI 与 MDT 报告及发布状态', async () => {
+    const { wrapper } = await mountView()
 
     const cards = wrapper.findAll('.stat-card')
     expect(cards).toHaveLength(3)
     expect(cards[0].text()).toContain('报告总数')
-    expect(cards[0].text()).toContain('5')
-    expect(cards[1].text()).toContain('待查看报告')
-    expect(cards[1].text()).toContain('2')
-    expect(cards[2].text()).toContain('会诊报告')
-    expect(cards[2].text()).toContain('2')
+    expect(cards[1].text()).toContain('已发布')
+    expect(cards[2].text()).toContain('处理中')
 
-    const reportCards = wrapper.findAll('.report-card')
-    expect(reportCards).toHaveLength(5)
-    expect(reportCards[0].text()).toContain('AI 问诊报告 · 胸闷气短')
-    expect(reportCards[0].text()).toContain('12-08')
-    expect(reportCards[0].text()).toContain('问诊报告')
-    expect(reportCards[0].text()).toContain('AI 多智能体问诊')
-    expect(reportCards[0].text()).toContain('待查看')
+    const rows = wrapper.findAll('.el-table__row')
+    expect(rows.length).toBeGreaterThanOrEqual(5)
+    expect(wrapper.text()).toContain('AI 问诊报告')
+    expect(wrapper.text()).toContain('MDT 会诊报告')
+    expect(wrapper.text()).toContain('已发布')
+    expect(wrapper.text()).toContain('签发后可查看')
   })
 
-  it('支持按报告名称与摘要搜索', async () => {
-    const wrapper = mountView()
-    await flushPromises()
+  it('只有已发布报告展示查看入口', async () => {
+    const { wrapper } = await mountView()
 
-    const search = wrapper.find('.toolbar__search input')
+    const pendingRow = rowByTitle(wrapper, 'AI 问诊报告 · 胸闷气短')
+    expect(pendingRow.text()).toContain('报告审核中')
+    expect(
+      pendingRow.findAll('button').some((item) => item.text() === '查看报告'),
+    ).toBe(false)
 
-    await search.setValue('咳嗽发热')
-    await flushPromises()
-    expect(wrapper.findAll('.report-card')).toHaveLength(1)
-
-    await search.setValue('多学科')
-    await flushPromises()
-    expect(wrapper.findAll('.report-card')).toHaveLength(2)
+    const publishedRow = rowByTitle(wrapper, 'AI 问诊报告 · 头晕乏力')
+    expect(publishedRow.text()).toContain('已发布')
+    expect(
+      publishedRow.findAll('button').some((item) => item.text() === '查看报告'),
+    ).toBe(true)
   })
 
-  it('支持按报告类型与报告状态筛选', async () => {
-    const wrapper = mountView()
-    await flushPromises()
+  it('支持类型与状态筛选', async () => {
+    const { wrapper } = await mountView()
 
     const selects = wrapper.findAllComponents({ name: 'ElSelect' })
-    expect(selects.length).toBe(2)
-
-    selects[0].vm.$emit('update:modelValue', '会诊报告')
+    selects[0].vm.$emit('update:modelValue', 'mdt_consultation')
     await flushPromises()
-    expect(wrapper.findAll('.report-card')).toHaveLength(2)
+    wrapper.findAll('.el-table__row').forEach((row) => {
+      expect(row.text()).toContain('MDT 会诊报告')
+    })
 
     selects[0].vm.$emit('update:modelValue', '')
-    selects[1].vm.$emit('update:modelValue', '待查看')
+    selects[1].vm.$emit('update:modelValue', 'published')
     await flushPromises()
-    expect(wrapper.findAll('.report-card')).toHaveLength(2)
+    wrapper.findAll('.el-table__row').forEach((row) => {
+      expect(row.text()).toContain('已发布')
+    })
   })
 
-  it('点击问诊报告展示摘要、AI 建议与后续建议', async () => {
-    const wrapper = mountView()
-    await flushPromises()
+  it('打开已发布报告展示完整内容，未发布报告不加载正文', async () => {
+    const { wrapper } = await mountView()
 
-    await wrapper.find('.report-card').trigger('click')
+    await rowByTitle(wrapper, 'AI 问诊报告 · 头晕乏力')
+      .findAll('button')
+      .find((item) => item.text() === '查看报告')
+      .trigger('click')
     await flushPromises()
 
     const drawer = wrapper.find('.el-drawer')
-    expect(drawer.exists()).toBe(true)
-    expect(drawer.text()).toContain('基本报告信息')
     expect(drawer.text()).toContain('报告摘要')
-    expect(drawer.text()).toContain('AI 辅助建议')
-    expect(drawer.text()).toContain('后续健康建议')
-    expect(drawer.text()).toContain('不替代医生诊断')
-    expect(drawer.text()).not.toContain('检查指标')
+    expect(drawer.text()).toContain('签发医生')
+    expect(drawer.text()).toContain('医生建议')
+    expect(drawer.text()).not.toContain('退回修改原因')
+    expect(drawer.text()).not.toContain('审核历史')
+
+    expect(
+      rowByTitle(wrapper, 'AI 问诊报告 · 胸闷气短')
+        .findAll('button')
+        .some((item) => item.text() === '查看报告'),
+    ).toBe(false)
   })
 
-  it('会诊报告展示参与专家与医生审核意见', async () => {
-    const wrapper = mountView()
-    await flushPromises()
+  it('通过 query reportId 打开已发布报告，未发布 reportId 安全失败', async () => {
+    const { wrapper } = await mountView()
 
-    await wrapper.findAll('.report-card')[3].trigger('click')
+    await router.push('/reports?reportId=RPT-MDT-PR-20260712-05')
     await flushPromises()
+    expect(wrapper.find('.el-drawer').text()).toContain('高血压管理多学科会诊报告')
 
-    const drawer = wrapper.find('.el-drawer')
-    expect(drawer.text()).toContain('会诊报告')
-    expect(drawer.text()).toContain('参与会诊专家')
-    expect(drawer.text()).toContain('医生审核意见')
-    expect(drawer.text()).toContain('王医生')
-    expect(drawer.text()).toContain('多学科会诊')
+    await router.push('/reports?reportId=RPT-MDT-MDT-20261207-01')
+    await flushPromises()
+    expect(wrapper.find('.el-drawer').isVisible()).toBe(false)
   })
 
-  it('展示结束问诊后生成的报告', async () => {
-    const pinia = createPinia()
-    setActivePinia(pinia)
-    useAuthStore(pinia).login({ account: '13800002048', password: '123456' })
-    useReportsStore(pinia).addConsultationReport({
-      patientId: 'P20260001',
-      topic: '测试问诊症状',
-      summary: '本次问诊生成的摘要。',
-      advice: ['建议前往门诊复诊。'],
-    })
+  it('患者不能通过其他患者 reportId 获取内容', async () => {
+    const { wrapper, pinia } = await mountView()
+    const store = useReportsStore(pinia)
+    const otherPatientReport = store
+      .getAllReports()
+      .find((item) => item.patientId === 'P20260002')
 
-    const wrapper = mount(PatientReportsView, {
-      global: {
-        plugins: [pinia, ElementPlus],
-        components: { ...ElementPlusIconsVue },
-      },
-    })
+    expect(otherPatientReport).toBeTruthy()
+    expect(
+      store.getPublishedReportById(otherPatientReport.reportId, 'P20260001'),
+    ).toBeNull()
+
+    await router.push(`/reports?reportId=${otherPatientReport.reportId}`)
     await flushPromises()
-
-    const cards = wrapper.findAll('.report-card')
-    expect(cards).toHaveLength(6)
-    expect(cards[0].text()).toContain('AI 问诊报告 · 测试问诊症状')
-    expect(wrapper.text()).toContain('共 6 份报告')
+    expect(wrapper.find('.el-drawer').isVisible()).toBe(false)
   })
 
   it('无匹配结果时展示空状态', async () => {
-    const wrapper = mountView()
-    await flushPromises()
-
+    const { wrapper } = await mountView()
     await wrapper.find('.toolbar__search input').setValue('不存在的报告')
     await flushPromises()
 
-    expect(wrapper.findAll('.report-card')).toHaveLength(0)
-    expect(wrapper.text()).toContain('没有匹配的报告')
+    expect(wrapper.findAll('.el-table__row')).toHaveLength(0)
+    expect(wrapper.text()).toContain('暂无报告')
   })
 })
