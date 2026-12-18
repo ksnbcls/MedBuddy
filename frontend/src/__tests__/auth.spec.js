@@ -170,6 +170,6 @@ describe('认证路由守卫', () => {
     await auth.login({ account: 'admin', password: 'Admin@123456' })
 
     expect(useRoleStore().role).toBe('admin')
-    expect(useRoleStore().menus).toHaveLength(6)
+    expect(useRoleStore().menus).toHaveLength(7)
   })
 })

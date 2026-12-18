@@ -7,6 +7,7 @@ export default mergeConfig(
   defineConfig({
     test: {
       environment: 'jsdom',
+      pool: 'threads',
       setupFiles: ['./src/__tests__/setup.js'],
       // element-plus 的 ESM 产物直接引用 async-validator 的 CJS 默认导出，
       // 需要交给 Vite 转换（inline），才能拿到正确的构造函数；

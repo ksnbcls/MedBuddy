@@ -3,6 +3,7 @@ import { computed, reactive, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { patients } from '@/mock/doctor/patients'
 import { useReportsStore } from '@/stores/reports'
+import { useBillingStore } from '@/stores/billing'
 
 const props = defineProps({
   modelValue: { type: Boolean, default: false },
@@ -13,6 +14,7 @@ const props = defineProps({
 
 const emit = defineEmits(['update:modelValue'])
 const reportsStore = useReportsStore()
+const billingStore = useBillingStore()
 
 const visible = computed({
   get: () => props.modelValue,
@@ -25,12 +27,21 @@ const report = computed(() =>
 const patient = computed(() =>
   report.value ? patients.find((item) => item.id === report.value.patientId) : null,
 )
+const activeTask = computed(() => reportsStore.getActiveReviewTask(report.value))
 const isMine = computed(() => report.value?.reviewerId === props.doctorId)
-const canClaim = computed(
-  () => report.value?.status === 'pending_review' && !report.value.reviewerId,
+const canAcceptTask = computed(
+  () =>
+    activeTask.value?.status === 'pending_accept' &&
+    activeTask.value.doctorId === props.doctorId,
 )
 const canEdit = computed(
-  () => isMine.value && ['returned', 'reviewing'].includes(report.value?.status),
+  () =>
+    isMine.value &&
+    report.value?.reportType === 'ai_consultation' &&
+    ['returned', 'reviewing'].includes(report.value?.status),
+)
+const paymentLabel = computed(() =>
+  report.value ? billingStore.paymentLabelForReport(report.value) : '—',
 )
 
 const statusMeta = {
@@ -45,11 +56,24 @@ const actionLabels = {
   created: '创建草稿',
   edited: '编辑正文',
   started_review: '开始审核',
+  review_assigned: '分配审核任务',
+  review_accepted: '接受审核任务',
+  review_rejected: '拒绝审核任务',
+  review_cancelled: '取消审核任务',
+  reviewer_requested: '选择审核医生',
   approved: '审核通过',
   returned: '退回修改',
   resubmitted: '重新提交',
-  published: '签发发布',
+  published: '报告开放',
   claimed: '认领报告',
+}
+
+const taskStatusLabels = {
+  pending_accept: '待接受审核任务',
+  accepted: '已接受，审核中',
+  rejected: '已拒绝审核任务',
+  completed: '审核任务已完成',
+  cancelled: '审核任务已取消',
 }
 
 const editMode = ref(false)
@@ -139,14 +163,34 @@ function saveEdit() {
   }
 }
 
-async function claimReport() {
+async function acceptTask() {
   if (!report.value) return
-  const ok = reportsStore.claimReport(report.value.reportId, {
-    actorId: props.doctorId,
+  const ok = reportsStore.acceptReviewTask(report.value.reportId, props.doctorId, {
     actorName: props.doctorName,
   })
-  if (ok) ElMessage.success('报告已认领，请开始审核')
-  else ElMessage.error('认领失败，该报告可能已被其他医生认领')
+  if (ok) ElMessage.success('已接受审核任务，可以开始审核报告')
+  else ElMessage.error('当前任务状态不允许接受')
+}
+
+async function rejectTask() {
+  if (!report.value) return
+  try {
+    const result = await ElMessageBox.prompt('请填写拒绝审核任务的原因。', '拒绝审核任务', {
+      confirmButtonText: '确认拒绝',
+      cancelButtonText: '取消',
+      inputPlaceholder: '例如：当前排班冲突，无法及时完成审核',
+      inputValidator: (value) => Boolean(value?.trim()) || '拒绝原因不能为空',
+    })
+    const ok = reportsStore.rejectReviewTask(
+      report.value.reportId,
+      props.doctorId,
+      result.value.trim(),
+      { actorName: props.doctorName },
+    )
+    if (ok) ElMessage.success('已拒绝审核任务，患者可重新选择审核医生')
+  } catch {
+    // 取消
+  }
 }
 
 function startReview() {
@@ -210,26 +254,6 @@ async function resubmit() {
   else ElMessage.error('当前状态不允许重新提交')
 }
 
-async function publish() {
-  if (!report.value) return
-  try {
-    await ElMessageBox.confirm(
-      '签发后报告将对患者正式发布，且内容转为只读。',
-      '签发发布',
-      { confirmButtonText: '签发发布', cancelButtonText: '取消', type: 'warning' },
-    )
-  } catch {
-    return
-  }
-
-  const ok = reportsStore.publishReport(report.value.reportId, {
-    actorId: props.doctorId,
-    actorName: props.doctorName,
-  })
-  if (ok) ElMessage.success('报告已签发发布')
-  else ElMessage.error('仅审核通过的报告可以签发')
-}
-
 function formatType(type) {
   return type === 'ai_consultation' ? 'AI 问诊报告' : 'MDT 会诊报告'
 }
@@ -244,6 +268,10 @@ function statusType(status) {
 
 function actionLabel(action) {
   return actionLabels[action] ?? action
+}
+
+function taskStatusLabel(status) {
+  return taskStatusLabels[status] ?? status
 }
 </script>
 
@@ -301,13 +329,23 @@ function actionLabel(action) {
           </div>
           <div class="info-item">
             <span>负责审核医生</span>
-            <strong>{{ report.reviewerId || '公共队列（未认领）' }}</strong>
+            <strong>{{ report.reviewerId || '待患者选择' }}</strong>
           </div>
           <div class="info-item">
             <span>当前状态</span>
             <el-tag :type="statusType(report.status)" size="small" effect="plain" round>
               {{ statusLabel(report.status) }}
             </el-tag>
+          </div>
+          <div class="info-item">
+            <span>支付/开放状态</span>
+            <strong>{{ paymentLabel }}</strong>
+          </div>
+          <div v-if="report.feeType && report.feeType !== 'platform'" class="info-item">
+            <span>会诊收费方案</span>
+            <strong>
+              {{ report.feeType === 'paid' ? `¥${Number(report.feeAmount || 0).toFixed(2)}` : '免费' }}
+            </strong>
           </div>
         </div>
       </section>
@@ -398,6 +436,29 @@ function actionLabel(action) {
         </template>
       </section>
 
+      <section v-if="report.reviewTasks?.length">
+        <h3>审核任务历史</h3>
+        <ul class="history-list">
+          <li
+            v-for="(task, index) in report.reviewTasks.slice().reverse()"
+            :key="`${task.id}-${index}`"
+          >
+            <span class="history-dot"></span>
+            <div>
+              <p class="history-title">
+                {{ taskStatusLabel(task.status) }}
+                <small v-if="task.outcome">结果：{{ task.outcome === 'approved' ? '通过' : '退回' }}</small>
+              </p>
+              <p class="history-meta">
+                审核医生：{{ task.doctorId }} · 创建：{{ task.createdAt }}
+              </p>
+              <p v-if="task.closedAt" class="history-comment">关闭时间：{{ task.closedAt }}</p>
+              <p v-if="task.reason" class="history-comment">{{ task.reason }}</p>
+            </div>
+          </li>
+        </ul>
+      </section>
+
       <section>
         <h3>版本与操作历史</h3>
         <ul class="history-list">
@@ -429,12 +490,13 @@ function actionLabel(action) {
       </section>
 
       <div class="drawer-actions">
-        <template v-if="canClaim">
-          <el-button type="primary" @click="claimReport">认领报告</el-button>
+        <template v-if="canAcceptTask">
+          <el-button type="danger" plain @click="rejectTask">拒绝任务</el-button>
+          <el-button type="primary" @click="acceptTask">接受审核任务</el-button>
         </template>
-        <template v-else-if="isMine">
+        <template v-else-if="isMine && report.reportType === 'ai_consultation'">
           <el-button
-            v-if="report.status === 'pending_review'"
+            v-if="report.status === 'pending_review' && !activeTask"
             type="primary"
             @click="startReview"
           >
@@ -447,21 +509,26 @@ function actionLabel(action) {
           <template v-if="report.status === 'returned'">
             <el-button type="primary" @click="resubmit">重新提交审核</el-button>
           </template>
-          <el-button
-            v-if="report.status === 'approved'"
-            type="success"
-            @click="publish"
-          >
-            签发发布
-          </el-button>
         </template>
+        <span v-if="activeTask" class="readonly-note">
+          当前任务：{{ taskStatusLabel(activeTask.status) }}
+        </span>
+        <span
+          v-else-if="report.reportType === 'mdt_consultation'"
+          class="readonly-note"
+        >
+          MDT 报告在主治医生确认最终意见时自动完成审核，无需重复审核；免费/收费开放由收费方案与支付订单决定。
+        </span>
+        <span v-else-if="report.status === 'approved'" class="readonly-note">
+          审核已通过；AI 报告已生成支付订单，患者支付后开放完整内容。
+        </span>
         <span v-if="report.status === 'published'" class="readonly-note">
-          报告已发布，内容只读。
+          报告已开放，内容只读。
         </span>
       </div>
 
-      <p v-if="report.status === 'published'" class="published-note">
-        签发时间：{{ report.publishedAt }} · 审核医生：{{ report.reviewerId }}
+      <p v-if="report.publishedAt" class="published-note">
+        开放时间：{{ report.publishedAt }} · 审核医生：{{ report.reviewerId || '—' }}
       </p>
     </div>
   </el-drawer>

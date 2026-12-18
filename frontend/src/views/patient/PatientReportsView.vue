@@ -6,12 +6,16 @@ import { Search } from '@element-plus/icons-vue'
 import PageHeader from '@/components/common/PageHeader.vue'
 import StatCard from '@/components/common/StatCard.vue'
 import ReportDetailDrawer from '@/components/patient/ReportDetailDrawer.vue'
+import ReportReviewerDialog from '@/components/patient/ReportReviewerDialog.vue'
 import { useAuthStore } from '@/stores/auth'
 import { useReportsStore } from '@/stores/reports'
+import { useBillingStore, ORDER_STATUS_TYPES } from '@/stores/billing'
+import { getDoctorById } from '@/mock/patient/doctors'
 
 const route = useRoute()
 const authStore = useAuthStore()
 const reportsStore = useReportsStore()
+const billingStore = useBillingStore()
 const patientId = computed(() => authStore.user?.patientId)
 
 const keyword = ref('')
@@ -19,6 +23,8 @@ const typeFilter = ref('')
 const statusFilter = ref('')
 const drawerVisible = ref(false)
 const activeReportId = ref('')
+const reviewerVisible = ref(false)
+const reviewerReportId = ref('')
 
 const typeOptions = [
   { value: 'ai_consultation', label: 'AI 问诊报告' },
@@ -26,11 +32,11 @@ const typeOptions = [
 ]
 
 const statusMeta = {
-  pending_review: { label: '报告审核中', type: 'warning' },
-  reviewing: { label: '医生正在审核', type: 'primary' },
-  returned: { label: '报告正在修改', type: 'danger' },
-  approved: { label: '审核通过，待签发', type: 'success' },
-  published: { label: '已发布', type: 'info' },
+  pending_review: { label: '待审核', type: 'warning' },
+  reviewing: { label: '医生审核中', type: 'primary' },
+  returned: { label: '已退回修改', type: 'danger' },
+  approved: { label: '审核通过', type: 'success' },
+  published: { label: '已开放', type: 'info' },
 }
 
 const statusOptions = Object.entries(statusMeta).map(([value, item]) => ({
@@ -38,20 +44,42 @@ const statusOptions = Object.entries(statusMeta).map(([value, item]) => ({
   label: item.label,
 }))
 
-const publishedMap = computed(
-  () =>
-    new Map(
-      reportsStore
-        .getPublishedPatientReports(patientId.value)
-        .map((report) => [report.reportId, report]),
-    ),
-)
+const taskLabels = {
+  pending_accept: '待医生接受审核任务',
+  accepted: '医生审核中',
+  rejected: '医生已拒绝',
+  completed: '审核已完成',
+  cancelled: '任务已取消',
+}
 
 const allReports = computed(() =>
-  reportsStore.getPatientReportSummaries(patientId.value).map((report) => ({
-    ...report,
-    publishedAt: publishedMap.value.get(report.reportId)?.publishedAt ?? null,
-  })),
+  reportsStore.getPatientReportSummaries(patientId.value).map((summary) => {
+    const report = reportsStore.getReportById(summary.reportId)
+    const activeTask = reportsStore.getActiveReviewTask(report)
+    const order = billingStore.getLatestOrderForReport(summary.reportId)
+    const canView = billingStore.canViewReport(report, patientId.value)
+    const paymentState = billingStore.paymentStateForReport(report)
+    const relationPending = Boolean(summary.preferredReviewerId && !activeTask && !summary.reviewerId)
+    return {
+      ...summary,
+      report,
+      activeTask,
+      order,
+      canView,
+      relationPending,
+      paymentState,
+      paymentLabel: billingStore.paymentLabelForReport(report),
+      amount: billingStore.amountForReport(report),
+      reviewerName: summary.reviewerId
+        ? getDoctorById(summary.reviewerId)?.name ?? summary.reviewerId
+        : '待选择',
+      taskLabel: activeTask
+        ? taskLabels[activeTask.status] ?? activeTask.status
+        : relationPending
+          ? '等待医生接受医患关联'
+          : '',
+    }
+  }),
 )
 
 const filteredReports = computed(() => {
@@ -69,37 +97,35 @@ const filteredReports = computed(() => {
 
 const stats = computed(() => {
   const total = allReports.value.length
-  const published = allReports.value.filter((item) => item.status === 'published').length
-  const processing = allReports.value.filter((item) =>
-    ['pending_review', 'reviewing', 'approved', 'returned'].includes(item.status),
-  ).length
+  const unlocked = allReports.value.filter((item) => item.canView).length
+  const processing = total - unlocked
   return [
     {
       key: 'total',
       label: '报告总数',
       value: total,
       unit: '份',
-      trend: '问诊与会诊报告',
+      trend: 'AI 问诊与 MDT 会诊报告',
       icon: 'Document',
       tone: 'slate',
     },
     {
-      key: 'published',
-      label: '已发布',
-      value: published,
-      unit: '份',
-      trend: '医生签发后可查看',
-      icon: 'CircleCheck',
-      tone: 'teal',
-    },
-    {
       key: 'processing',
-      label: '处理中',
+      label: '待处理',
       value: processing,
       unit: '份',
-      trend: '审核或修改中',
+      trend: '审核、关联或支付中',
       icon: 'Clock',
       tone: 'amber',
+    },
+    {
+      key: 'unlocked',
+      label: '可查看',
+      value: unlocked,
+      unit: '份',
+      trend: '已审核且满足支付/免费条件',
+      icon: 'CircleCheck',
+      tone: 'teal',
     },
   ]
 })
@@ -116,13 +142,47 @@ function statusType(status) {
   return statusMeta[status]?.type ?? 'info'
 }
 
-function openPublished(report) {
-  if (report.status !== 'published') {
-    ElMessage.warning('报告尚未正式签发，暂不可查看完整内容')
-    return
+function paymentType(state) {
+  if (state === 'free') return 'success'
+  if (state === 'not_created') return 'info'
+  return ORDER_STATUS_TYPES[state] ?? 'info'
+}
+
+function actionLabel(report) {
+  if (report.canView) return '查看报告'
+  if (
+    report.reportType === 'ai_consultation' &&
+    ['pending_review', 'reviewing'].includes(report.status)
+  ) {
+    if (report.relationPending) return '查看关联进度'
+    return report.activeTask ? '更换审核医生' : '选择审核医生'
   }
+  if (report.status === 'approved') return '去支付'
+  if (report.status === 'returned') return '查看退回原因'
+  return '查看进度'
+}
+
+function openReport(report) {
   activeReportId.value = report.reportId
   drawerVisible.value = true
+}
+
+function openReviewer(report) {
+  reviewerReportId.value = report.reportId
+  reviewerVisible.value = true
+}
+
+function handlePrimary(report) {
+  if (
+    report.reportType === 'ai_consultation' &&
+    ['pending_review', 'reviewing'].includes(report.status) &&
+    !report.canView &&
+    !report.relationPending
+  ) {
+    openReviewer(report)
+    return
+  }
+  openReport(report)
 }
 
 function resetFilters() {
@@ -133,25 +193,31 @@ function resetFilters() {
 
 function openFromQuery() {
   const reportId = String(route.query.reportId ?? '')
+  const selectReviewer = Boolean(route.query.selectReviewer)
   if (!reportId) return
-  const report = publishedMap.value.get(reportId)
+  const report = reportsStore.getPatientReportById(reportId, patientId.value)
   if (!report) {
     drawerVisible.value = false
     activeReportId.value = ''
-    ElMessage.warning('该报告尚未发布或无权查看')
+    ElMessage.warning('该报告不存在或不属于当前患者')
     return
   }
   activeReportId.value = reportId
-  drawerVisible.value = true
+  if (selectReviewer) {
+    reviewerReportId.value = reportId
+    reviewerVisible.value = true
+  } else {
+    drawerVisible.value = true
+  }
 }
 
 onMounted(openFromQuery)
-watch(() => route.query.reportId, openFromQuery)
+watch(() => [route.query.reportId, route.query.selectReviewer], openFromQuery)
 </script>
 
 <template>
   <section class="patient-reports mb-page">
-    <PageHeader title="我的报告" description="查看医生正式签发的 AI 问诊报告与多学科会诊报告">
+    <PageHeader title="我的报告" description="查看审核进度、支付订单与最终开放的 AI 问诊和 MDT 报告">
       <template #actions>
         <el-tag type="warning" effect="plain" round>演示数据</el-tag>
       </template>
@@ -192,7 +258,7 @@ watch(() => route.query.reportId, openFromQuery)
           />
         </el-select>
 
-        <el-select v-model="statusFilter" class="toolbar__select" placeholder="全部状态" clearable>
+        <el-select v-model="statusFilter" class="toolbar__select" placeholder="全部审核状态" clearable>
           <el-option
             v-for="item in statusOptions"
             :key="item.value"
@@ -206,34 +272,42 @@ watch(() => route.query.reportId, openFromQuery)
       </div>
 
       <el-table :data="filteredReports" row-key="reportId" empty-text="暂无报告">
-        <el-table-column prop="reportId" label="报告编号" min-width="185" />
-        <el-table-column prop="title" label="报告标题" min-width="210" />
-        <el-table-column label="报告类型" width="130">
+        <el-table-column prop="reportId" label="报告编号" min-width="180" />
+        <el-table-column prop="title" label="报告标题" min-width="200" />
+        <el-table-column label="报告类型" width="120">
           <template #default="{ row }">{{ typeLabel(row.reportType) }}</template>
         </el-table-column>
-        <el-table-column prop="createdAt" label="创建时间" min-width="140" />
-        <el-table-column label="签发时间" min-width="140">
-          <template #default="{ row }">{{ row.publishedAt || '—' }}</template>
+        <el-table-column label="审核医生" width="110">
+          <template #default="{ row }">{{ row.reviewerName }}</template>
         </el-table-column>
-        <el-table-column label="状态" width="150">
+        <el-table-column label="审核进度" width="160">
           <template #default="{ row }">
             <el-tag :type="statusType(row.status)" size="small" effect="plain" round>
               {{ statusLabel(row.status) }}
             </el-tag>
+            <p v-if="row.taskLabel" class="task-note">{{ row.taskLabel }}</p>
           </template>
         </el-table-column>
-        <el-table-column label="操作" width="130" fixed="right">
+        <el-table-column label="支付状态" width="140">
           <template #default="{ row }">
-            <el-button
-              v-if="row.status === 'published'"
-              link
-              type="primary"
-              size="small"
-              @click="openPublished(row)"
-            >
-              查看报告
+            <el-tag :type="paymentType(row.paymentState)" size="small" effect="plain" round>
+              {{ row.paymentLabel }}
+            </el-tag>
+          </template>
+        </el-table-column>
+        <el-table-column label="金额" width="100">
+          <template #default="{ row }">
+            {{ row.paymentState === 'free' ? '免费' : `¥${Number(row.amount || 0).toFixed(2)}` }}
+          </template>
+        </el-table-column>
+        <el-table-column label="创建时间" min-width="140">
+          <template #default="{ row }">{{ row.createdAt }}</template>
+        </el-table-column>
+        <el-table-column label="操作" width="140" fixed="right">
+          <template #default="{ row }">
+            <el-button link type="primary" size="small" @click="handlePrimary(row)">
+              {{ actionLabel(row) }}
             </el-button>
-            <span v-else class="report-locked">签发后可查看</span>
           </template>
         </el-table-column>
       </el-table>
@@ -242,6 +316,13 @@ watch(() => route.query.reportId, openFromQuery)
     <ReportDetailDrawer
       v-model="drawerVisible"
       :report-id="activeReportId"
+      :patient-id="patientId"
+      @select-reviewer="openReviewer"
+    />
+
+    <ReportReviewerDialog
+      v-model="reviewerVisible"
+      :report-id="reviewerReportId"
       :patient-id="patientId"
     />
   </section>
@@ -254,51 +335,15 @@ watch(() => route.query.reportId, openFromQuery)
   gap: 16px;
   padding-bottom: 8px;
 }
-
-.report-stats {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 16px;
-}
-
-.panel {
-  padding: 18px 20px 20px;
-}
-
-.toolbar {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 10px;
-  align-items: center;
-  margin-bottom: 16px;
-}
-
-.toolbar__search {
-  width: 250px;
-}
-
-.toolbar__select {
-  width: 150px;
-}
-
-.toolbar__count {
-  margin-left: auto;
-  font-size: 12px;
-  color: var(--mb-text-muted);
-}
-
-.report-locked {
-  font-size: 11px;
-  color: var(--mb-text-muted);
-}
-
+.report-stats { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; }
+.panel { padding: 18px 20px 20px; }
+.toolbar { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin-bottom: 16px; }
+.toolbar__search { width: 250px; }
+.toolbar__select { width: 155px; }
+.toolbar__count { margin-left: auto; font-size: 12px; color: var(--mb-text-muted); }
+.task-note { margin: 4px 0 0; font-size: 11px; color: var(--mb-text-muted); }
 @media (max-width: 1080px) {
-  .report-stats {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-
-  .toolbar__count {
-    margin-left: 0;
-  }
+  .report-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .toolbar__count { margin-left: 0; }
 }
 </style>

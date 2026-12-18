@@ -21,6 +21,7 @@ const canParticipate = computed(
   () =>
     authorized.value &&
     ['accepted', 'joined'].includes(task.value?.participation) &&
+    Boolean(task.value?.feeConfirmedAt) &&
     !ended.value,
 )
 const messages = computed(() => mdtStore.getPublicMessages(taskId.value, patientId.value))
@@ -109,7 +110,16 @@ function leaveRoom() {
 
     <div v-else-if="!['accepted', 'joined'].includes(task.participation)" class="mb-panel room-error">
       <h2>尚未接受会诊邀请</h2>
-      <p>请先在会诊中心接受邀请后再进入会诊室。</p>
+      <p>请先在会诊中心接受邀请并确认收费方案后再进入会诊室。</p>
+      <el-button type="primary" plain @click="router.push('/mdt-center')">返回会诊中心</el-button>
+    </div>
+
+    <div v-else-if="!task.feeConfirmedAt" class="mb-panel room-error">
+      <h2>尚未确认收费方案</h2>
+      <p>
+        本次会诊方案为{{ task.feeType === 'paid' ? `收费 ¥${Number(task.feeAmount || 0).toFixed(2)}` : '免费' }}，
+        请先在会诊中心确认收费方案后再进入会诊室。
+      </p>
       <el-button type="primary" plain @click="router.push('/mdt-center')">返回会诊中心</el-button>
     </div>
 
@@ -135,6 +145,20 @@ function leaveRoom() {
         <div class="info-row">
           <span>我的参与状态</span>
           <strong>{{ participationLabel(task.participation) }}</strong>
+        </div>
+        <div class="info-row">
+          <span>收费方案</span>
+          <strong>
+            {{ task.feeType === 'paid' ? `收费 ¥${Number(task.feeAmount || 0).toFixed(2)}` : '免费' }}
+            <el-tag
+              :type="task.feeConfirmedAt ? 'success' : 'warning'"
+              size="small"
+              effect="plain"
+              round
+            >
+              {{ task.feeConfirmedAt ? '已确认' : '待确认' }}
+            </el-tag>
+          </strong>
         </div>
         <div class="info-block">
           <span>会诊原因</span>

@@ -5,16 +5,108 @@ import PageHeader from '@/components/common/PageHeader.vue'
 import StatCard from '@/components/common/StatCard.vue'
 import StatusTag from '@/components/common/StatusTag.vue'
 import MdtRecordDetailDrawer from '@/components/doctor/MdtRecordDetailDrawer.vue'
-import { recordStatusOptions, records as seedRecords } from '@/mock/doctor/records'
 import { patients } from '@/mock/doctor/patients'
+import { buildMdtCollaboration } from '@/mock/doctor/mdtCollaboration'
+import { useMdtStore } from '@/stores/mdt'
+import { useReportsStore } from '@/stores/reports'
 
-const recordList = ref([...seedRecords])
+const mdtStore = useMdtStore()
+const reportsStore = useReportsStore()
+const recordStatusOptions = ['待开始', '进行中', '已完成', '已取消']
+const statusTextMap = {
+  scheduled: '待开始',
+  in_progress: '进行中',
+  completed: '已完成',
+  cancelled: '已取消',
+}
 
 const patientMap = new Map(patients.map((item) => [item.id, item]))
 
 function patientName(patientId) {
   return patientMap.get(patientId)?.name ?? '未知患者'
 }
+
+function buildRecord(task) {
+  const sourceId = task.taskId || task.id
+  const analysis = task.aiAnalysis ?? buildMdtCollaboration(sourceId, task, task.aiRound || 1)
+  const report = reportsStore.getReportBySource('mdt_consultation', sourceId)
+  const finalContent = report?.content ?? analysis.finalReport
+  const caseSummary =
+    report?.content?.summary ||
+    analysis.finalReport?.caseSummary ||
+    task.reason ||
+    '病例摘要待补充'
+  const opinions =
+    analysis.specialists?.length > 0
+      ? analysis.specialists.map((agent) => ({
+          agent: agent.name,
+          opinion: agent.opinion,
+          confidence: '模拟参考',
+        }))
+      : (finalContent?.specialistOpinions ?? []).map((line) => {
+          const [agent, ...rest] = String(line).split('：')
+          return {
+            agent: agent || '专科智能体',
+            opinion: rest.join('：') || String(line),
+            confidence: '模拟参考',
+          }
+        })
+  const conflict =
+    analysis.conflicts?.[0] ??
+    {
+      agents: [],
+      detail:
+        analysis.consensus?.[0] ||
+        '各智能体围绕检查优先级和随访安排形成讨论，结果等待主治医生确认。',
+      resolution: '由主治医生结合患者实际情况确认最终方案。',
+    }
+  const confirmed = Boolean(
+    report && ['approved', 'published'].includes(report.status),
+  )
+  const rawMessages = mdtStore.getRawConversationMessages(sourceId)
+  const timeline = (analysis.turns ?? []).map((turn) => ({
+    time: turn.createdAt,
+    title: turn.from?.name || '智能体协作',
+    detail: turn.content,
+  }))
+  return {
+    id: sourceId,
+    taskId: task.taskId || task.id,
+    patientId: task.patientId,
+    topic: task.topic,
+    agents: (analysis.agents ?? []).map((agent) => agent.name),
+    startedAt: task.scheduledAt,
+    status: statusTextMap[task.taskStatus] ?? '进行中',
+    chiefComplaint: task.chiefComplaint || task.reason || '',
+    caseSummary,
+    timeline,
+    opinions,
+    conflict: {
+      hasConflict: Boolean(analysis.conflicts?.length),
+      summary: conflict.detail,
+      resolution: conflict.resolution,
+    },
+    recommendation:
+      report?.content?.conclusion ||
+      finalContent?.analysis ||
+      analysis.finalReport?.analysis ||
+      '最终综合意见待主治医生确认后生成。',
+    doctorConfirm: {
+      status: confirmed ? '已确认' : '待确认',
+      opinion: report?.reviewComment || '',
+      confirmedAt: report?.reviewedAt || '',
+    },
+    reportId: report?.reportId || '',
+    rawCount: rawMessages.length,
+  }
+}
+
+const recordList = computed(() =>
+  [...mdtStore.tasks]
+    .filter((task) => task.taskStatus !== 'scheduled')
+    .map(buildRecord)
+    .sort((a, b) => String(b.startedAt).localeCompare(String(a.startedAt))),
+)
 
 const keyword = ref('')
 const statusFilter = ref('')
@@ -90,13 +182,15 @@ watch(filteredTotal, (total) => {
 
 const drawerVisible = ref(false)
 const activeRecordId = ref('')
+const initialView = ref('summary')
 
 const activeRecord = computed(
   () => recordList.value.find((item) => item.id === activeRecordId.value) ?? null,
 )
 
-function openDetail(record) {
+function openDetail(record, view = 'summary') {
   activeRecordId.value = record.id
+  initialView.value = view
   drawerVisible.value = true
 }
 
@@ -179,15 +273,21 @@ function resetFilters() {
           </template>
         </el-table-column>
         <el-table-column prop="startedAt" label="会诊时间" min-width="150" />
+        <el-table-column label="原始对话" width="100">
+          <template #default="{ row }">{{ row.rawCount }} 条</template>
+        </el-table-column>
         <el-table-column label="会诊状态" width="100">
           <template #default="{ row }">
             <StatusTag :status="row.status" />
           </template>
         </el-table-column>
-        <el-table-column label="操作" width="100" fixed="right">
+        <el-table-column label="操作" width="170" fixed="right">
           <template #default="{ row }">
-            <el-button link type="primary" size="small" @click="openDetail(row)">
-              查看详情
+            <el-button link type="primary" size="small" @click="openDetail(row, 'summary')">
+              会诊纪要
+            </el-button>
+            <el-button link type="primary" size="small" @click="openDetail(row, 'raw')">
+              原始对话
             </el-button>
           </template>
         </el-table-column>
@@ -204,7 +304,11 @@ function resetFilters() {
       </div>
     </section>
 
-    <MdtRecordDetailDrawer v-model="drawerVisible" :record="activeRecord" />
+    <MdtRecordDetailDrawer
+      v-model="drawerVisible"
+      :record="activeRecord"
+      :initial-view="initialView"
+    />
   </section>
 </template>
 

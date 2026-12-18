@@ -56,6 +56,7 @@ export const roleMenus = {
   ],
   admin: [
     { title: '管理工作台', path: '/admin', icon: 'DataAnalysis' },
+    { title: '支付订单', path: '/orders', icon: 'Tickets' },
     { title: '用户管理', path: '/users', icon: 'User' },
     { title: '专家管理', path: '/experts-admin', icon: 'Avatar' },
     { title: '角色与权限', path: '/permissions', icon: 'Lock' },

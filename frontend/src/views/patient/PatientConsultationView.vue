@@ -42,6 +42,11 @@ const consultedAgents = computed(() => {
   return names
 })
 
+const consultedAgentsDepartment = computed(() => {
+  const first = messages.value.find((item) => item.type === 'specialist_agent')
+  return first?.role || '全科医学科'
+})
+
 const consultStatus = computed(() => {
   if (ended.value) return '已结束'
   if (isReplying.value) return '分析中'
@@ -183,16 +188,17 @@ async function endConsultation() {
     .map((item) => item.content)
     .slice(0, 3)
 
-  reportsStore.addConsultationReport({
+  const report = reportsStore.addConsultationReport({
     patientId: authStore.user?.patientId,
     topic: activeTopic.value,
     summary: finalSummary?.content.replace(/^阶段性小结：/, '') ?? '',
     advice,
+    department: consultedAgentsDepartment.value,
   })
 
   ended.value = true
-  ElMessage.success('问诊已完成，报告已提交医生审核')
-  await router.push('/reports')
+  ElMessage.success('问诊已完成，正在为您生成待审核报告，请选择审核医生')
+  await router.push({ path: '/reports', query: { reportId: report.reportId, selectReviewer: '1' } })
 }
 
 onUnmounted(() => {

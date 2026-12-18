@@ -26,7 +26,7 @@ describe('统一报告 Store', () => {
     )
   })
 
-  it('创建 AI 问诊报告时自动分配已关联医生', () => {
+  it('创建 AI 问诊报告后等待患者选择审核医生', () => {
     const store = freshStore()
 
     const report = store.createReport({
@@ -38,12 +38,12 @@ describe('统一报告 Store', () => {
     })
 
     expect(report.status).toBe('pending_review')
-    expect(report.reviewerId).toBe('D01')
+    expect(report.reviewerId).toBeNull()
     expect(report.version).toBe(1)
     expect(store.getReportById(report.reportId)).toEqual(report)
     expect(report.history.at(-1).action).toBe('created')
-    expect(store.getReportForDoctor(report.reportId, 'D02')).toBeNull()
-    expect(store.getReportForDoctor(report.reportId, 'D01')).not.toBeNull()
+    expect(store.requestReviewer(report.reportId, 'D02').reason).toBe('relation_pending')
+    expect(report.reviewerId).toBeNull()
   })
 
   it('创建 MDT 报告并关联 taskId', () => {

@@ -75,7 +75,7 @@ describe('App', () => {
     patient.wrapper.unmount()
 
     const admin = await mountApp('admin')
-    expect(admin.wrapper.findAll('.el-menu-item')).toHaveLength(6)
+    expect(admin.wrapper.findAll('.el-menu-item')).toHaveLength(7)
     expect(admin.wrapper.text()).toContain('审计日志')
   })
 

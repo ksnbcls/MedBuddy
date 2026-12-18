@@ -1,20 +1,28 @@
-import { describe, expect, it } from 'vitest'
+import { beforeEach, describe, expect, it } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
 import ElementPlus from 'element-plus'
 import * as ElementPlusIconsVue from '@element-plus/icons-vue'
 
 import AdminAuditLogsView from '../views/admin/AdminAuditLogsView.vue'
+import { createPinia, setActivePinia } from 'pinia'
+import { useBillingStore } from '../stores/billing'
 
 function mountView() {
+  const pinia = createPinia()
+  setActivePinia(pinia)
   return mount(AdminAuditLogsView, {
     global: {
-      plugins: [ElementPlus],
+      plugins: [pinia, ElementPlus],
       components: { ...ElementPlusIconsVue },
     },
   })
 }
 
 describe('管理端审计日志', () => {
+  beforeEach(() => {
+    window.localStorage.clear()
+  })
+
   it('展示日志列表并支持搜索与筛选', async () => {
     const wrapper = mountView()
     await flushPromises()
@@ -54,5 +62,18 @@ describe('管理端审计日志', () => {
     expect(drawer.text()).toContain('IP')
     expect(drawer.text()).toContain('只读')
     expect(drawer.findAll('.el-button')).toHaveLength(0)
+  })
+
+  it('展示业务操作产生的动态审计日志', async () => {
+    const wrapper = mountView()
+    await flushPromises()
+    useBillingStore().setAiReportPrice(29.9, {
+      operator: '平台管理员',
+      role: '管理员',
+    })
+    await flushPromises()
+
+    expect(wrapper.text()).toContain('调整 AI 报告价格')
+    expect(wrapper.text()).toContain('¥19.90 → ¥29.90')
   })
 })

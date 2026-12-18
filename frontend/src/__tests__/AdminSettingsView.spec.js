@@ -1,20 +1,27 @@
-import { describe, expect, it } from 'vitest'
+import { beforeEach, describe, expect, it } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
 import ElementPlus from 'element-plus'
 import * as ElementPlusIconsVue from '@element-plus/icons-vue'
 
 import AdminSettingsView from '../views/admin/AdminSettingsView.vue'
+import { createPinia, setActivePinia } from 'pinia'
 
 function mountView() {
+  const pinia = createPinia()
+  setActivePinia(pinia)
   return mount(AdminSettingsView, {
     global: {
-      plugins: [ElementPlus],
+      plugins: [pinia, ElementPlus],
       components: { ...ElementPlusIconsVue },
     },
   })
 }
 
 describe('管理端系统设置', () => {
+  beforeEach(() => {
+    window.localStorage.clear()
+  })
+
   it('展示基础参数、通知配置与安全策略', async () => {
     const wrapper = mountView()
     await flushPromises()

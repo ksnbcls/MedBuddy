@@ -5,11 +5,12 @@ import PageHeader from '@/components/common/PageHeader.vue'
 import StatusTag from '@/components/common/StatusTag.vue'
 import AuditLogDetailDrawer from '@/components/admin/AuditLogDetailDrawer.vue'
 import {
-  adminAuditLogs,
   auditModuleOptions,
   auditResultOptions,
-} from '@/mock/admin/auditLogs'
+  useAuditStore,
+} from '@/stores/audit'
 
+const auditStore = useAuditStore()
 const keyword = ref('')
 const moduleFilter = ref('')
 const resultFilter = ref('')
@@ -20,7 +21,7 @@ const activeLog = ref(null)
 
 const filteredLogs = computed(() => {
   const kw = keyword.value.trim().toLowerCase()
-  return adminAuditLogs.filter((item) => {
+  return auditStore.getLogs().filter((item) => {
     const matchesKeyword =
       !kw ||
       item.operator.toLowerCase().includes(kw) ||

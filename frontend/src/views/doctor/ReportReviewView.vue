@@ -1,4 +1,4 @@
-git push origin main<script setup>
+<script setup>
 import { computed, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Search } from '@element-plus/icons-vue'
@@ -54,8 +54,9 @@ const scopedReports = computed(() =>
     .filter(
       (report) =>
         report.reportType === activeType.value &&
-        (report.reviewerId === doctorId.value ||
-          (!report.reviewerId && report.status === 'pending_review')),
+        report.reviewerId === doctorId.value &&
+        (activeType.value !== 'mdt_consultation' ||
+          !['pending_review', 'reviewing'].includes(report.status)),
     ),
 )
 
@@ -91,7 +92,7 @@ const stats = computed(() => {
       label: '待审核',
       value: count('pending_review'),
       unit: '份',
-      trend: '含公共待认领报告',
+      trend: '患者已选择审核医生',
       icon: 'Clock',
       tone: 'amber',
     },
@@ -109,7 +110,7 @@ const stats = computed(() => {
       label: '待签发',
       value: count('approved'),
       unit: '份',
-      trend: '审核通过但未发布',
+      trend: 'AI 审核通过后自动生成支付订单',
       icon: 'CircleCheck',
       tone: 'teal',
     },
@@ -154,22 +155,42 @@ function openDetail(report) {
   drawerVisible.value = true
 }
 
-async function claimReport(report) {
+async function acceptTask(report) {
   try {
     await ElMessageBox.confirm(
-      '认领后该报告将由您负责审核，其他医生不可重复认领。',
-      '认领报告',
-      { confirmButtonText: '认领', cancelButtonText: '取消', type: 'info' },
+      '接受后该报告将进入您的审核中列表，患者会在报告页看到审核进度。',
+      '接受审核任务',
+      { confirmButtonText: '接受任务', cancelButtonText: '取消', type: 'info' },
     )
   } catch {
     return
   }
 
-  if (reportsStore.claimReport(report.reportId, { actorId: doctorId.value, actorName: doctorName.value })) {
-    ElMessage.success('报告已认领，请开始审核')
+  if (
+    reportsStore.acceptReviewTask(report.reportId, doctorId.value, {
+      actorName: doctorName.value,
+    })
+  ) {
+    ElMessage.success('已接受审核任务，请查看报告详情并完成审核')
+    activeReportId.value = report.reportId
+    drawerVisible.value = true
   } else {
-    ElMessage.error('认领失败，该报告可能已被其他医生认领')
+    ElMessage.error('接受失败，该任务可能已被处理')
   }
+}
+
+function activeTask(report) {
+  return reportsStore.getActiveReviewTask(report)
+}
+
+function taskLabel(task) {
+  if (!task) return '—'
+  if (task.status === 'pending_accept') return '待接受任务'
+  if (task.status === 'accepted') return '审核中'
+  if (task.status === 'rejected') return '已拒绝'
+  if (task.status === 'completed') return '已完成'
+  if (task.status === 'cancelled') return '已取消'
+  return task.status
 }
 </script>
 
@@ -193,6 +214,23 @@ async function claimReport(report) {
         {{ tab.label }}
       </button>
     </div>
+
+    <el-alert
+      v-if="activeType === 'mdt_consultation'"
+      type="info"
+      :closable="false"
+      show-icon
+      title="MDT 报告审核已合并到主治医生确认最终意见环节"
+      description="新生成的 MDT 报告在主治医生确认最终综合意见时自动完成报告审核；本页仅展示已确认或历史遗留的 MDT 报告，不再提供重复审核。"
+    />
+    <el-alert
+      v-else
+      type="info"
+      :closable="false"
+      show-icon
+      title="AI 问诊报告由患者选择审核医生"
+      description="报告进入待医生接受状态后，需先接受审核任务，再通过或退回；审核通过后系统自动生成平台定价的支付订单。"
+    />
 
     <section class="report-stats">
       <StatCard
@@ -256,6 +294,20 @@ async function claimReport(report) {
           <template #default="{ row }">{{ reviewerName(row.reviewerId) }}</template>
         </el-table-column>
         <el-table-column prop="updatedAt" label="更新时间" width="130" />
+        <el-table-column label="审核任务" width="110">
+          <template #default="{ row }">
+            <el-tag
+              v-if="activeTask(row)"
+              :type="activeTask(row).status === 'pending_accept' ? 'warning' : 'primary'"
+              size="small"
+              effect="plain"
+              round
+            >
+              {{ taskLabel(activeTask(row)) }}
+            </el-tag>
+            <span v-else class="task-empty">—</span>
+          </template>
+        </el-table-column>
         <el-table-column label="状态" width="110">
           <template #default="{ row }">
             <el-tag :type="statusType(row.status)" size="small" effect="plain" round>
@@ -263,19 +315,19 @@ async function claimReport(report) {
             </el-tag>
           </template>
         </el-table-column>
-        <el-table-column label="操作" width="150" fixed="right">
+        <el-table-column label="操作" width="170" fixed="right">
           <template #default="{ row }">
-            <el-button link type="primary" size="small" @click="openDetail(row)">
-              查看详情
-            </el-button>
             <el-button
-              v-if="!row.reviewerId && row.status === 'pending_review'"
+              v-if="activeTask(row)?.status === 'pending_accept'"
               link
               type="primary"
               size="small"
-              @click="claimReport(row)"
+              @click="acceptTask(row)"
             >
-              认领报告
+              接受任务
+            </el-button>
+            <el-button link type="primary" size="small" @click="openDetail(row)">
+              查看详情
             </el-button>
           </template>
         </el-table-column>

@@ -8,9 +8,11 @@ import DoctorProfileDrawer from '@/components/patient/DoctorProfileDrawer.vue'
 import { doctorDepartments, doctors, getDoctorById } from '@/mock/patient/doctors'
 import { useAuthStore } from '@/stores/auth'
 import { useDoctorRelationsStore } from '@/stores/doctorRelations'
+import { useReportsStore } from '@/stores/reports'
 
 const authStore = useAuthStore()
 const relationsStore = useDoctorRelationsStore()
+const reportsStore = useReportsStore()
 const patientId = computed(() => authStore.user?.patientId)
 
 const activeTab = ref('mine')
@@ -121,6 +123,7 @@ async function acceptInvitation(relation) {
   }
 
   if (relationsStore.acceptInvitation(relation.id)) {
+    reportsStore.onRelationAccepted(patientId.value, relation.doctorId)
     ElMessage.success('已接受邀请，医生已加入我的医生')
     activeTab.value = 'mine'
   }

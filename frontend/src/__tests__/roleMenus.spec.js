@@ -5,7 +5,7 @@ import { ROLE_DEFINITIONS, roleMenus } from '../config/roleMenus'
 
 const doctorTitles = ['工作台', '患者管理', 'AI 辅助会诊', '报告审核', '会诊记录', '个人中心']
 const patientPaths = ['/home', '/consultation', '/mdt-center', '/my-cases', '/reports', '/my-doctors', '/profile']
-const adminPaths = ['/admin', '/users', '/experts-admin', '/permissions', '/audit-logs', '/settings']
+const adminPaths = ['/admin', '/orders', '/users', '/experts-admin', '/permissions', '/audit-logs', '/settings']
 
 describe('roleMenus 配置', () => {
   it('每个菜单项都能匹配到真实路由', () => {
@@ -54,10 +54,11 @@ describe('roleMenus 配置', () => {
     expect(roleMenus.patient).toHaveLength(7)
     expect(roleMenus.patient.map((item) => item.path)).toEqual(patientPaths)
 
-    expect(roleMenus.admin).toHaveLength(6)
+    expect(roleMenus.admin).toHaveLength(7)
     expect(roleMenus.admin.map((item) => item.path)).toEqual(adminPaths)
     expect(roleMenus.admin.map((item) => item.title)).toEqual([
       '管理工作台',
+      '支付订单',
       '用户管理',
       '专家管理',
       '角色与权限',

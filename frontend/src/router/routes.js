@@ -18,6 +18,7 @@ const PatientMdtCenterView = () => import('@/views/patient/PatientMdtCenterView.
 const PatientMdtRoomView = () => import('@/views/patient/PatientMdtRoomView.vue')
 const PatientDoctorsView = () => import('@/views/patient/PatientDoctorsView.vue')
 const AdminDashboardView = () => import('@/views/admin/AdminDashboardView.vue')
+const AdminOrdersView = () => import('@/views/admin/AdminOrdersView.vue')
 const AdminUsersView = () => import('@/views/admin/AdminUsersView.vue')
 const AdminExpertsView = () => import('@/views/admin/AdminExpertsView.vue')
 const AdminPermissionsView = () => import('@/views/admin/AdminPermissionsView.vue')
@@ -171,6 +172,15 @@ export const moduleRoutes = [
     },
   },
   {
+    path: 'orders',
+    name: 'orders',
+    component: AdminOrdersView,
+    meta: {
+      title: '支付订单',
+      description: '查看 AI 问诊报告与 MDT 会诊报告支付订单及金额快照。',
+    },
+  },
+  {
     path: 'users',
     name: 'users',
     component: AdminUsersView,
@@ -234,6 +244,7 @@ const ROUTE_ROLES = {
   'my-doctors': ['patient'],
   profile: ['patient', 'doctor'],
   admin: ['admin'],
+  orders: ['admin'],
   users: ['admin'],
   'experts-admin': ['admin'],
   permissions: ['admin'],

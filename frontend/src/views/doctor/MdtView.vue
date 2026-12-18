@@ -1,5 +1,5 @@
 <script setup>
-import { computed, nextTick, reactive, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, reactive, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Top } from '@element-plus/icons-vue'
 import StatusTag from '@/components/common/StatusTag.vue'
@@ -11,42 +11,113 @@ import {
   mdtTasks,
 } from '@/mock/doctor/mdtRooms'
 import { getAiFollowUpReply, getAiPanel } from '@/mock/doctor/mdtAi'
-import { STAGES, getSummaryTemplate, getWorkflowSeed } from '@/mock/doctor/mdtWorkflow'
-import {
-  getFinalOpinionSeed,
-  getFinalOpinionTemplate,
-} from '@/mock/doctor/mdtFinalOpinions'
-import MdtSummaryDrawer from '@/components/doctor/MdtSummaryDrawer.vue'
+import { buildMdtCollaboration, COLLAB_STATUS_LABELS } from '@/mock/doctor/mdtCollaboration'
+import { getWorkflowSeed } from '@/mock/doctor/mdtWorkflow'
+import { getFinalOpinionSeed } from '@/mock/doctor/mdtFinalOpinions'
+import MdtAiWorkspace from '@/components/doctor/MdtAiWorkspace.vue'
 import MdtFinalOpinionDrawer from '@/components/doctor/MdtFinalOpinionDrawer.vue'
 import AttachmentPicker from '@/components/chat/AttachmentPicker.vue'
 import AttachmentCards from '@/components/chat/AttachmentCards.vue'
 import { useMdtStore } from '@/stores/mdt'
 
-const roomList = ref(  mdtTasks.map((task) => {
-    const seed = getWorkflowSeed(task.id)
+function initialCollaborationStatus(task) {
+  if (task.status === '已归档') return 'archived'
+  if (task.status === '已完成') {
+    const latest = getFinalOpinionSeed(task.id).at(-1)
+    return latest && latest.status !== '已确认' ? 'awaiting_review' : 'confirmed'
+  }
+  return 'idle'
+}
 
-    return {
-      ...task,
-      stage: task.stage ?? 1,
-      summaries: seed.summaries.map((item) => ({ ...item, content: { ...item.content } })),
-      dispatches: seed.dispatches.map((item) => ({ ...item })),
-      finalOpinions: getFinalOpinionSeed(task.id).map((item) => ({
-        ...item,
-        content: {
-          ...item.content,
-          specialistOpinions: [...item.content.specialistOpinions],
-          doctorDiscussion: [...item.content.doctorDiscussion],
-          risks: [...item.content.risks],
-          followUp: [...item.content.followUp],
-        },
-      })),
-      messages: task.messages.map((message) => ({ ...message })),
-    }
-  }),
-)
-
-const activeTaskId = ref(roomList.value[0].id)
 const mdtStore = useMdtStore()
+
+const seedRooms = mdtTasks.map((task) => {
+  const seed = getWorkflowSeed(task.id)
+  const collaborationStatus = initialCollaborationStatus(task)
+  const aiStep =
+    collaborationStatus === 'awaiting_review'
+      ? 4
+      : collaborationStatus === 'confirmed'
+        ? 5
+        : collaborationStatus === 'archived'
+          ? 6
+          : 0
+
+  return {
+    ...task,
+    stage: task.stage ?? 1,
+    summaries: seed.summaries.map((item) => ({ ...item, content: { ...item.content } })),
+    dispatches: seed.dispatches.map((item) => ({ ...item })),
+    finalOpinions: getFinalOpinionSeed(task.id).map((item) => ({
+      ...item,
+      content: {
+        ...item.content,
+        specialistOpinions: [...item.content.specialistOpinions],
+        doctorDiscussion: [...item.content.doctorDiscussion],
+        risks: [...item.content.risks],
+        followUp: [...item.content.followUp],
+      },
+    })),
+    messages: task.messages.map((message) => ({ ...message })),
+    collaborationStatus,
+    aiStep,
+    aiRound: 0,
+    aiAnalysis:
+      collaborationStatus === 'idle'
+        ? null
+        : buildMdtCollaboration(task.id, task, 1),
+    archivedAt: '',
+    archivedBy: '',
+    archivedVersion: null,
+  }
+})
+
+function normalizeRoomTask(task) {
+  const seed = seedRooms.find((item) => item.id === task.id)
+  return {
+    ...task,
+    stage: Number(task.stage ?? seed?.stage ?? 1),
+    summaries: Array.isArray(task.summaries) ? task.summaries : seed?.summaries ?? [],
+    dispatches: Array.isArray(task.dispatches) ? task.dispatches : seed?.dispatches ?? [],
+    finalOpinions: Array.isArray(task.finalOpinions)
+      ? task.finalOpinions
+      : seed?.finalOpinions ?? [],
+    messages: Array.isArray(task.messages) ? task.messages : seed?.messages ?? [],
+    collaborationStatus:
+      task.collaborationStatus === 'analyzing'
+        ? 'pending'
+        : task.collaborationStatus ?? seed?.collaborationStatus ?? 'idle',
+    aiStep:
+      task.collaborationStatus === 'analyzing'
+        ? 0
+        : Number(task.aiStep ?? seed?.aiStep ?? 0),
+    aiRound: Number(task.aiRound ?? seed?.aiRound ?? 0),
+    aiAnalysis: task.aiAnalysis ?? seed?.aiAnalysis ?? null,
+    archivedAt: task.archivedAt ?? '',
+    archivedBy: task.archivedBy ?? '',
+    archivedVersion: task.archivedVersion ?? null,
+    feeType: task.feeType ?? seed?.feeType ?? 'free',
+    feeAmount: Number(task.feeAmount ?? seed?.feeAmount ?? 0),
+    feeConfirmedAmount:
+      task.feeConfirmedAmount === undefined ? seed?.feeConfirmedAmount ?? null : task.feeConfirmedAmount,
+    feeConfirmedAt: task.feeConfirmedAt ?? seed?.feeConfirmedAt ?? '',
+    feeRevision: Number(task.feeRevision ?? seed?.feeRevision ?? 0),
+    consultationEnded: Boolean(task.consultationEnded),
+  }
+}
+
+const storedWorkspace = mdtStore.doctorWorkspace ?? []
+const roomList = ref(
+  (storedWorkspace.length ? storedWorkspace : seedRooms).map(normalizeRoomTask),
+)
+const activeTaskId = ref(roomList.value[0]?.id ?? mdtTasks[0].id)
+watch(
+  roomList,
+  (value) => {
+    mdtStore.setDoctorWorkspace(value)
+  },
+  { deep: true, immediate: true },
+)
 const draft = ref('')
 const pendingAttachments = ref([])
 const replyTarget = ref(null)
@@ -55,6 +126,7 @@ const videoMicOn = ref(true)
 const videoCameraOn = ref(true)
 const screenSharing = ref(false)
 const videoEnded = ref(false)
+const aiTimers = new Map()
 
 const activeTask = computed(
   () => roomList.value.find((task) => task.id === activeTaskId.value) ?? roomList.value[0],
@@ -100,69 +172,131 @@ function sendPatientReply() {
   ElMessage.success('公开回复已发送给患者')
 }
 const patient = computed(() => getPatientById(activeTask.value.patientId))
+const storeTask = computed(() => mdtStore.getTask(activeTaskId.value))
 const messages = computed(() => activeTask.value.messages)
 const doctors = computed(() => activeTask.value.doctors)
-const isActive = computed(() => activeTask.value.status === '进行中')
-const canEnd = computed(() => isActive.value && activeTask.value.initiatorId === currentDoctorId)
-const finished = computed(
-  () => activeTask.value.status === '已完成' || activeTask.value.status === '已归档',
+const collaborationStatus = computed(
+  () => activeTask.value.collaborationStatus ?? 'idle',
 )
-const latestSummary = computed(
-  () => activeTask.value.summaries[activeTask.value.summaries.length - 1] ?? null,
+const collaborationStatusLabel = computed(
+  () => COLLAB_STATUS_LABELS[collaborationStatus.value] ?? collaborationStatus.value,
 )
-const canGenerateSummary = computed(
+const isCollaborationStarted = computed(() => collaborationStatus.value !== 'idle')
+const isActive = computed(
   () =>
-    !finished.value &&
-    latestSummary.value?.status !== '已确认' &&
-    Boolean(getSummaryTemplate(activeTask.value.id, 0)),
+    activeTask.value.status === '进行中' &&
+    collaborationStatus.value === 'idle',
 )
-const summaryVisible = ref(false)
-
-const finalEligible = computed(
-  () => activeTask.value.summaries.length > 0 || activeTask.value.stage >= 4,
-)
-const canGenerateFinalOpinion = computed(
+const canEnd = computed(
   () =>
-    !finished.value &&
-    finalEligible.value &&
-    Boolean(getFinalOpinionTemplate(activeTask.value.id, 0)),
+    isActive.value &&
+    activeTask.value.initiatorId === currentDoctorId &&
+    collaborationStatus.value === 'idle' &&
+    Boolean(storeTask.value?.feeConfirmedAt),
+)
+const isFinalController = computed(
+  () => activeTask.value.initiatorId === currentDoctorId,
 )
 const finalVisible = ref(false)
 
 const latestFinalOpinion = computed(
   () => activeTask.value.finalOpinions[activeTask.value.finalOpinions.length - 1] ?? null,
 )
-const isArchived = computed(() => activeTask.value.status === '已归档')
-
-function stageState(index) {
-  const currentStage = activeTask.value.stage
-
-  if (finished.value) return 'done'
-  if (index + 1 < currentStage) return 'done'
-  if (index + 1 === currentStage) return 'active'
-  return 'pending'
-}
+const isArchived = computed(
+  () => collaborationStatus.value === 'archived' || activeTask.value.status === '已归档',
+)
 
 const aiPanel = computed(() => {
-  const config = getAiPanel(activeTask.value.id)
-  if (config) return config
+  const task = activeTask.value
+  const status = collaborationStatus.value
+
+  if (status === 'idle') {
+    const config = getAiPanel(task.id)
+    if (config) return config
+    const analysis = buildMdtCollaboration(task.id, task, 1)
+    return {
+      coordinator: {
+        ...analysis.coordinator,
+        status: '待命',
+        currentTask: '等待医生讨论，会诊结束后启动智能体协作分析',
+        summary: [
+          `患者：${patient.value?.name ?? '未知患者'}（${task.patientId}）`,
+          `会诊主题：${task.topic}`,
+          `病情摘要：${task.chiefComplaint}`,
+        ],
+        dispatched: ['完成病例结构化整理'],
+        coordination: '会诊结束后由主治医生启动智能体协作分析（演示）。',
+      },
+      specialists: analysis.specialists.map((agent) => ({
+        ...agent,
+        status: '待分析',
+      })),
+    }
+  }
+
+  const analysis = task.aiAnalysis ?? buildMdtCollaboration(task.id, task, task.aiRound || 1)
+  const coordinatorStatus = {
+    pending: '待启动',
+    analyzing: '协作中',
+    revising: '重新讨论中',
+    awaiting_review: '已完成',
+    confirmed: '已完成',
+    archived: '已归档',
+  }[status] ?? '待命'
+  const specialistStatus = {
+    pending: '待分析',
+    analyzing: task.aiStep >= 2 ? '分析中' : '待调度',
+    revising: '待重新分析',
+    awaiting_review: '分析完成',
+    confirmed: '已完成',
+    archived: '已归档',
+  }[status] ?? '待分析'
 
   return {
     coordinator: {
-      name: '会诊协调智能体',
-      role: '病例整理 · 专科调度 · 流程协调 · 结果汇总',
-      status: '待命',
-      currentTask: '等待医生讨论后调度专科智能体',
-      summary: [
-        `患者：${patient.value?.name ?? '未知患者'}（${activeTask.value.patientId}）`,
-        `会诊主题：${activeTask.value.topic}`,
-        `病情摘要：${activeTask.value.chiefComplaint}`,
-      ],
-      dispatched: ['完成病例结构化整理'],
-      coordination: '本次会诊为新发起任务，专科智能体尚未调度（演示）。',
+      ...analysis.coordinator,
+      status: coordinatorStatus,
+      currentTask:
+        status === 'pending'
+          ? '会诊已结束，等待主治医生启动 AI 协作分析'
+          : status === 'analyzing'
+            ? '正在病例整理、专科分析、多方讨论和综合总结'
+            : status === 'revising'
+              ? '根据主治医生要求重新讨论并修正意见'
+              : status === 'awaiting_review'
+                ? 'AI 分析完成，等待主治医生审核最终意见'
+                : status === 'confirmed'
+                  ? '医生已确认，等待报告归档'
+                  : '会诊已归档，报告和讨论记录只读',
+      coordination:
+        status === 'awaiting_review'
+          ? '请主治医生审核、修改、确认或要求重新讨论。'
+          : status === 'confirmed'
+            ? '最终意见已确认，报告已生成，进入统一报告流程。'
+            : status === 'archived'
+              ? '会诊已归档。'
+              : analysis.coordinator.coordination,
     },
-    specialists: [],
+    specialists: analysis.specialists.map((agent) => ({
+      ...agent,
+      status: specialistStatus,
+    })),
   }
+})
+
+const aiFinalStatusText = computed(() => {
+  const status = collaborationStatus.value
+  if (status === 'awaiting_review') {
+    return latestFinalOpinion.value?.status === '审核中'
+      ? '医生审核版本已保存，待确认'
+      : '最终综合意见已生成，待医生审核'
+  }
+  if (status === 'confirmed') return '最终意见已确认，报告已生成'
+  if (status === 'archived') return '会诊已归档'
+  if (status === 'revising') return '医生要求重新讨论'
+  if (status === 'analyzing') return '智能体协作分析中'
+  if (status === 'pending') return '等待启动智能体协作分析'
+  return '会诊进行中'
 })
 
 const selectedAgentId = ref('')
@@ -204,8 +338,9 @@ watch(activeTaskId, () => {
   draft.value = ''
   pendingAttachments.value = []
   replyTarget.value = null
+  videoEnded.value = activeTask.value.collaborationStatus !== 'idle'
   scrollToBottom()
-})
+}, { immediate: true })
 
 function startReply(message) {
   if (!isActive.value) return
@@ -295,12 +430,7 @@ function toggleScreenShare() {
   screenSharing.value = !screenSharing.value
 }
 
-function endVideoMeeting() {
-  if (videoEnded.value) return
-  videoEnded.value = true
-  screenSharing.value = false
-  ElMessage.success('视频会诊已结束（模拟操作）')
-}
+
 
 const createVisible = ref(false)
 const createError = ref('')
@@ -312,6 +442,15 @@ const form = reactive({
   scheduledAt: '',
   inviteMessage: '',
   doctorIds: [],
+  feeType: 'free',
+  feeAmount: 0,
+})
+
+const feeAdjustVisible = ref(false)
+const feeAdjustError = ref('')
+const feeAdjustForm = reactive({
+  feeType: 'free',
+  feeAmount: 0,
 })
 
 function openCreate() {
@@ -322,6 +461,8 @@ function openCreate() {
   form.scheduledAt = ''
   form.inviteMessage = ''
   form.doctorIds = []
+  form.feeType = 'free'
+  form.feeAmount = 0
   createError.value = ''
   createVisible.value = true
 }
@@ -356,13 +497,17 @@ function submitCreate() {
     createError.value = '请填写会诊时间'
     return
   }
+  if (form.feeType === 'paid' && (!Number.isFinite(Number(form.feeAmount)) || Number(form.feeAmount) <= 0)) {
+    createError.value = '请填写大于 0 的会诊收费金额'
+    return
+  }
 
   createError.value = ''
   const now = new Date()
   const time = nowTime()
   const purpose = form.purpose.trim()
   const summary = form.summary.trim()
-  const storeTask = mdtStore.createTask({
+  const createdTask = mdtStore.createTask({
     patientId: form.patientId,
     topic: form.topic.trim(),
     reason: purpose,
@@ -370,10 +515,17 @@ function submitCreate() {
     inviteMessage: form.inviteMessage.trim(),
     doctorIds: form.doctorIds,
     chiefDoctorId: currentDoctorId,
+    feeType: form.feeType,
+    feeAmount: form.feeType === 'paid' ? Number(form.feeAmount) : 0,
+    summary,
   })
+  if (!createdTask) {
+    createError.value = '会诊创建失败，请检查收费金额'
+    return
+  }
 
   roomList.value.unshift({
-    id: storeTask.id,
+    id: createdTask.id,
     patientId: form.patientId,
     topic: form.topic.trim(),
     purpose,
@@ -384,6 +536,18 @@ function submitCreate() {
     summaries: [],
     dispatches: [],
     finalOpinions: [],
+    feeType: createdTask.feeType,
+    feeAmount: createdTask.feeAmount,
+    feeConfirmedAmount: null,
+    feeConfirmedAt: '',
+    feeRevision: 0,
+    collaborationStatus: 'idle',
+    aiStep: 0,
+    aiRound: 0,
+    aiAnalysis: null,
+    archivedAt: '',
+    archivedBy: '',
+    archivedVersion: null,
     startedAt: `${formatDate(now)} ${time}`,
     chiefComplaint: summary,
     patientInviteMessage: form.inviteMessage.trim(),
@@ -405,9 +569,69 @@ function submitCreate() {
     ],
   })
 
+  mdtStore.addDoctorPublicMessage(createdTask.id, {
+    doctorId: currentDoctorId,
+    name: currentDoctor.name,
+    department: currentDoctor.department,
+    content: `发起会诊：${purpose}\n病情摘要：${summary}`,
+  })
   activeTaskId.value = roomList.value[0].id
   createVisible.value = false
-  ElMessage.success('会诊已创建（本地演示数据）')
+  ElMessage.success('会诊已创建，收费方案需患者确认后生效（本地演示数据）')
+}
+
+function openFeeAdjust() {
+  const task = storeTask.value
+  if (!task || !isFinalController.value || ['completed', 'cancelled'].includes(task.taskStatus)) {
+    ElMessage.warning('当前会诊状态不允许调整收费方案')
+    return
+  }
+  feeAdjustForm.feeType = task.feeType ?? 'free'
+  feeAdjustForm.feeAmount = Number(task.feeAmount ?? 0)
+  feeAdjustError.value = ''
+  feeAdjustVisible.value = true
+}
+
+async function submitFeeAdjust() {
+  if (feeAdjustForm.feeType === 'paid' && (!Number.isFinite(Number(feeAdjustForm.feeAmount)) || Number(feeAdjustForm.feeAmount) <= 0)) {
+    feeAdjustError.value = '请填写大于 0 的会诊收费金额'
+    return
+  }
+  const task = storeTask.value
+  if (!task) return
+  if (task.feeConfirmedAt) {
+    try {
+      await ElMessageBox.confirm(
+        '患者已确认当前收费方案。调整后将取消原确认，患者必须重新确认新金额后才能继续参与会诊。',
+        '调整收费方案',
+        {
+          confirmButtonText: '取消原方案并重新发起确认',
+          cancelButtonText: '取消',
+          type: 'warning',
+        },
+      )
+    } catch {
+      return
+    }
+  }
+  const ok = mdtStore.adjustMdtFee(
+    task.id,
+    {
+      feeType: feeAdjustForm.feeType,
+      feeAmount: feeAdjustForm.feeType === 'paid' ? Number(feeAdjustForm.feeAmount) : 0,
+    },
+    { operator: currentDoctor.name, role: '医生' },
+  )
+  if (!ok) {
+    feeAdjustError.value = '收费方案未变化或当前状态不允许调整'
+    return
+  }
+  activeTask.value.feeType = task.feeType
+  activeTask.value.feeAmount = task.feeAmount
+  activeTask.value.feeConfirmedAmount = null
+  activeTask.value.feeConfirmedAt = ''
+  feeAdjustVisible.value = false
+  ElMessage.success('已取消原收费确认，请等待患者重新确认新方案')
 }
 
 function buildMdtReportDraft(task) {
@@ -456,88 +680,162 @@ function buildMdtReportDraft(task) {
   }
 }
 
-async function handleEnd() {
-  if (!canEnd.value) return
-
-  try {
-    await ElMessageBox.confirm('结束后将无法继续发送消息，历史消息仍可查看。', '结束会诊', {
-      type: 'warning',
-      confirmButtonText: '确认结束',
-      cancelButtonText: '取消',
-    })
-  } catch {
-    return
-  }
-
-  const task = activeTask.value
-  if (task.status !== '进行中') return
-
-  const saved = mdtStore.completeTask(task.id, buildMdtReportDraft(task))
-  if (!saved) {
-    ElMessage.error('报告草稿生成失败，会诊尚未结束，请稍后重试')
-    return
-  }
-
+function currentDateTime() {
   const now = new Date()
-  task.status = '已完成'
-  task.endedAt = `${formatDate(now)} ${nowTime()}`
-  ElMessage.success('会诊已结束，报告草稿已提交报告审核')
+  return `${formatDate(now)} ${nowTime()}`
 }
 
-function pushCoordinatorMessage(content) {
-  messages.value.push({
-    id: `M-AI-${Date.now()}`,
-    type: 'main_agent',
-    agentId: 'COORD',
-    name: aiPanel.value.coordinator.name,
-    department: 'AI 协作',
-    tone: 'accent',
-    time: nowTime(),
-    content,
-    replyTo: null,
-  })
-  scrollToBottom()
+function clearAiTimer(taskId) {
+  const timer = aiTimers.get(taskId)
+  if (timer) {
+    clearTimeout(timer)
+    aiTimers.delete(taskId)
+  }
 }
 
-function openSummary() {
-  summaryVisible.value = true
+function clearAllAiTimers() {
+  for (const timer of aiTimers.values()) clearTimeout(timer)
+  aiTimers.clear()
 }
 
-function openFinalOpinion() {
-  finalVisible.value = true
-}
-
-function generateFinalOpinion() {
-  const task = activeTask.value
-  if (!canGenerateFinalOpinion.value) return
-
-  const template = getFinalOpinionTemplate(task.id, task.finalOpinions.length)
-  if (!template) return
-
-  const now = new Date()
+function ensureFinalOpinion(task, analysis, round) {
+  const version = task.finalOpinions.length + 1
+  const content = analysis.finalReport
   task.finalOpinions.push({
-    id: `FO-${task.id}-${task.finalOpinions.length + 1}`,
+    id: `FO-${task.id}-${version}`,
     taskId: task.id,
-    version: task.finalOpinions.length + 1,
-    createdAt: `${formatDate(now)} ${nowTime()}`,
+    version,
+    createdAt: currentDateTime(),
     status: '待医生审核',
-    source: '会诊协调智能体 · 会诊过程汇总',
+    source: `会诊协调智能体 · 模拟协作第 ${round} 轮`,
     reviewContent: null,
     reviewedBy: '',
     reviewedAt: '',
     confirmedBy: '',
     confirmedAt: '',
     content: {
-      ...template,
-      specialistOpinions: [...template.specialistOpinions],
-      doctorDiscussion: [...template.doctorDiscussion],
-      risks: [...template.risks],
-      followUp: [...template.followUp],
+      ...content,
+      specialistOpinions: [...(content?.specialistOpinions ?? [])],
+      doctorDiscussion: [...(content?.doctorDiscussion ?? [])],
+      risks: [...(content?.risks ?? [])],
+      followUp: [...(content?.followUp ?? [])],
     },
   })
-
-  ElMessage.success('最终综合意见已生成（本地演示）')
 }
+
+function finishAiAnalysis(task) {
+  clearAiTimer(task.id)
+  task.aiStep = 4
+  task.stage = 4
+  task.collaborationStatus = 'awaiting_review'
+  if (task.aiAnalysis) ensureFinalOpinion(task, task.aiAnalysis, task.aiAnalysis.round || 1)
+  mdtStore.finishAiCollaboration(task.id)
+  if (task.id === activeTaskId.value) {
+    ElMessage.success('AI 模拟协作分析完成，等待医生审核最终意见')
+  }
+}
+
+function runAiAnalysis(task) {
+  clearAiTimer(task.id)
+  task.aiStep = 1
+  mdtStore.startAiCollaboration(task.id)
+
+  const tick = () => {
+    if (task.collaborationStatus !== 'analyzing') {
+      aiTimers.delete(task.id)
+      return
+    }
+    if (task.aiStep >= 4) {
+      finishAiAnalysis(task)
+      return
+    }
+    task.aiStep += 1
+    mdtStore.setAiStep(task.id, task.aiStep)
+    aiTimers.set(task.id, setTimeout(tick, 700))
+  }
+
+  aiTimers.set(task.id, setTimeout(tick, 700))
+}
+
+function startAiAnalysis() {
+  const task = activeTask.value
+  if (!isFinalController.value) return
+  if (!['pending', 'revising'].includes(task.collaborationStatus)) return
+  if (!task.aiAnalysis) {
+    task.aiAnalysis = buildMdtCollaboration(task.id, task, task.aiRound || 1)
+  }
+  task.collaborationStatus = 'analyzing'
+  runAiAnalysis(task)
+}
+
+function requestRediscussion() {
+  const task = activeTask.value
+  if (!isFinalController.value || task.collaborationStatus !== 'awaiting_review') return
+  const nextRound = (task.aiRound || 1) + 1
+  clearAiTimer(task.id)
+  task.aiRound = nextRound
+  task.aiAnalysis = buildMdtCollaboration(task.id, task, nextRound)
+  task.collaborationStatus = 'revising'
+  task.aiStep = 0
+  mdtStore.requestAiRediscussion(task.id)
+  ElMessage.info('已要求重新讨论，请点击开始重新讨论')
+}
+
+function openFinalReview() {
+  if (!latestFinalOpinion.value) {
+    ElMessage.warning('最终意见尚未生成')
+    return
+  }
+  finalVisible.value = true
+}
+
+async function handleWorkspaceConfirm() {
+  const opinion = latestFinalOpinion.value
+  if (!opinion) return
+  if (opinion.status !== '审核中') {
+    ElMessage.warning('请先打开最终意见并保存医生审核版本，再确认')
+    return
+  }
+  await confirmFinalOpinion(opinion.id)
+}
+
+async function handleEnd() {
+  if (!canEnd.value) return
+
+  try {
+    await ElMessageBox.confirm(
+      '结束后将无法继续发送会诊消息，系统将进入 AI 协作分析阶段；AI 分析完成后由主治医生审核确认。',
+      '结束会诊',
+      {
+        type: 'warning',
+        confirmButtonText: '确认结束',
+        cancelButtonText: '取消',
+      },
+    )
+  } catch {
+    return
+  }
+
+  const task = activeTask.value
+  if (!isActive.value || task.collaborationStatus !== 'idle') return
+
+  const ended = mdtStore.beginCollaboration(task.id)
+  if (!ended) {
+    ElMessage.error('结束会诊失败，请稍后重试')
+    return
+  }
+
+  task.collaborationStatus = 'pending'
+  task.aiRound = 0
+  task.aiStep = 0
+  task.aiAnalysis = buildMdtCollaboration(task.id, task, 1)
+  task.consultationEnded = true
+  task.endedAt = currentDateTime()
+  videoEnded.value = true
+  ElMessage.success('会诊已结束，等待启动 AI 协作分析')
+}
+
+
 
 function saveFinalReview({ id, content }) {
   const opinion = activeTask.value.finalOpinions.find((item) => item.id === id)
@@ -551,12 +849,17 @@ function saveFinalReview({ id, content }) {
 }
 
 async function confirmFinalOpinion(id) {
-  const opinion = activeTask.value.finalOpinions.find((item) => item.id === id)
+  const task = activeTask.value
+  const opinion = task.finalOpinions.find((item) => item.id === id)
   if (!opinion || opinion.status !== '审核中' || isArchived.value) return
+  if (!isFinalController.value) {
+    ElMessage.warning('只有主治医生可以确认最终意见')
+    return
+  }
 
   try {
     await ElMessageBox.confirm(
-      '确认后将锁定最终综合意见，并作为会诊归档内容。',
+      '确认后将锁定最终综合意见，并生成统一会诊报告记录，进入报告审核流程。',
       '确认最终意见',
       {
         type: 'warning',
@@ -568,19 +871,55 @@ async function confirmFinalOpinion(id) {
     return
   }
 
+  const previous = {
+    status: opinion.status,
+    reviewedBy: opinion.reviewedBy,
+    reviewedAt: opinion.reviewedAt,
+    confirmedBy: opinion.confirmedBy,
+    confirmedAt: opinion.confirmedAt,
+  }
   const now = new Date()
   opinion.status = '已确认'
   opinion.confirmedBy = currentDoctor.name
   opinion.confirmedAt = `${formatDate(now)} ${nowTime()}`
-  ElMessage.success('最终综合意见已确认')
+
+  const reportDraft = buildMdtReportDraft(task)
+  const saved = mdtStore.confirmCollaboration(task.id, reportDraft)
+  if (!saved) {
+    opinion.status = previous.status
+    opinion.reviewedBy = previous.reviewedBy
+    opinion.reviewedAt = previous.reviewedAt
+    opinion.confirmedBy = previous.confirmedBy
+    opinion.confirmedAt = previous.confirmedAt
+    ElMessage.error('报告生成失败，最终意见尚未确认，请稍后重试')
+    return
+  }
+
+  const storeTask = mdtStore.getTask(task.id)
+  task.status = '已完成'
+  task.stage = 5
+  task.collaborationStatus = 'confirmed'
+  task.aiStep = 5
+  task.reportId = storeTask?.reportId ?? task.reportId
+  task.reportStatus = storeTask?.reportStatus ?? task.reportStatus
+  ElMessage.success('最终意见已确认，会诊报告已生成（待统一报告审核）')
 }
 
 async function handleArchive() {
   const task = activeTask.value
-  if (task.status !== '已完成') return
+  if (task.status !== '已完成' || task.collaborationStatus !== 'confirmed') return
+  if (!isFinalController.value) {
+    ElMessage.warning('只有主治医生可以归档会诊')
+    return
+  }
 
   if (!latestFinalOpinion.value || latestFinalOpinion.value.status !== '已确认') {
     ElMessage.warning('需先确认最终综合意见后才能归档')
+    return
+  }
+
+  if (!task.reportId) {
+    ElMessage.warning('会诊报告尚未生成，不能归档')
     return
   }
 
@@ -598,109 +937,28 @@ async function handleArchive() {
     return
   }
 
+  const version = latestFinalOpinion.value.version
+  const saved = mdtStore.archiveCollaboration(task.id, currentDoctorId, version)
+  if (!saved) {
+    ElMessage.error('归档失败，请稍后重试')
+    return
+  }
+
   const now = new Date()
   task.status = '已归档'
+  task.collaborationStatus = 'archived'
+  task.aiStep = 6
   task.archivedAt = `${formatDate(now)} ${nowTime()}`
   task.archivedBy = currentDoctor.name
-  task.archivedVersion = latestFinalOpinion.value.version
+  task.archivedVersion = version
   ElMessage.success('会诊已归档')
 }
 
-function generateSummary() {
-  const task = activeTask.value
-  if (!canGenerateSummary.value) return
-
-  const template = getSummaryTemplate(task.id, task.summaries.length)
-  if (!template) return
-
-  const now = new Date()
-  task.summaries.push({
-    id: `S-${task.id}-${task.summaries.length + 1}`,
-    version: task.summaries.length + 1,
-    createdAt: `${formatDate(now)} ${nowTime()}`,
-    status: '待医生确认',
-    confirmedAt: '',
-    content: { ...template },
-  })
-
-  if (task.stage < 4) task.stage = 4
-  ElMessage.success('阶段性总结已生成（本地演示）')
-}
-
-function confirmSummary() {
-  const summary = latestSummary.value
-  if (!summary || summary.status !== '待医生确认' || finished.value) return
-
-  summary.status = '已确认'
-  summary.confirmedAt = `${formatDate(new Date())} ${nowTime()}`
-  activeTask.value.stage = 5
-  ElMessage.success('阶段性总结已确认')
-}
-
-function simulateIntake() {
-  const task = activeTask.value
-  if (finished.value || task.stage !== 1) return
-
-  const specialists = aiPanel.value.specialists.map((item) => item.name)
-  task.dispatches.push({
-    id: `DSP-${Date.now()}`,
-    specialists: specialists.length ? specialists : ['待分配专科智能体'],
-    reason: '新会诊病例整理完成，按会诊主题调度专科智能体（演示）',
-    status: '进行中',
-    createdAt: `${formatDate(new Date())} ${nowTime()}`,
-  })
-  task.stage = 2
-  pushCoordinatorMessage('已完成病例整理，正在调度专科智能体（演示）。')
-}
-
-function simulateAggregate() {
-  if (finished.value || activeTask.value.stage !== 2) return
-
-  activeTask.value.stage = 3
-  pushCoordinatorMessage('已完成专科意见汇总，综合意见已同步到讨论区，进入多方讨论阶段。')
-}
-
-function markDisagreement() {
-  if (finished.value) return
-  pushCoordinatorMessage(
-    '检测到意见分歧：各专科在检查优先级上存在不同判断，建议进一步讨论后再形成结论。',
-  )
-}
-
-function triggerSummary() {
-  if (finished.value) return
-  if (activeTask.value.stage < 4) activeTask.value.stage = 4
-  summaryVisible.value = true
-}
-
-function dispatchSpecialists() {
-  const summary = latestSummary.value
-  if (finished.value || !summary) return
-
-  const specialists = aiPanel.value.specialists.map((item) => item.name).slice(0, 2)
-  activeTask.value.dispatches.push({
-    id: `DSP-${Date.now()}`,
-    specialists: specialists.length ? specialists : ['待分配专科智能体'],
-    reason: summary.content.openQuestions[0] ?? '阶段总结中的待解决问题',
-    status: '进行中',
-    createdAt: `${formatDate(new Date())} ${nowTime()}`,
-  })
-  pushCoordinatorMessage('已根据待解决问题发起专科补充分析，调度结果稍后返回讨论。')
-}
-
-function completeDispatch(dispatch) {
-  if (dispatch.status === '已完成') return
-
-  dispatch.status = '已完成'
-  activeTask.value.stage = 3
-  pushCoordinatorMessage(
-    `专科补充分析已完成（${dispatch.specialists.join('、')}），返回医生讨论。`,
-  )
-}
+onBeforeUnmount(clearAllAiTimers)
 </script>
 
 <template>
-  <section class="mdt-room">
+  <section class="mdt-room" :class="{ 'mdt-room--ai-workspace': isCollaborationStarted }">
     <section class="mdt-chat mb-panel">
       <div class="mdt-taskbar">
         <el-select
@@ -731,6 +989,15 @@ function completeDispatch(dispatch) {
         </div>
         <div class="mdt-chat__status">
           <StatusTag :status="activeTask.status" />
+          <el-tag
+            v-if="isCollaborationStarted"
+            size="small"
+            effect="plain"
+            round
+            :type="isArchived ? 'info' : isFinalController ? 'primary' : 'info'"
+          >
+            {{ collaborationStatusLabel }}
+          </el-tag>
           <span class="mdt-chat__members">{{ doctors.length }} 位医生参与</span>
           <span v-if="patientParticipationLabel" class="mdt-chat__members">
             {{ patientParticipationLabel }}
@@ -744,57 +1011,33 @@ function completeDispatch(dispatch) {
           <span v-if="activeTask.endedAt" class="mdt-chat__ended">
             结束于 {{ activeTask.endedAt }}
           </span>
-          <span v-if="latestFinalOpinion" class="mdt-chat__opinion">
-            最终意见：{{ latestFinalOpinion.status }}
-          </span>
           <span v-if="activeTask.archivedAt" class="mdt-chat__ended">
             归档于 {{ activeTask.archivedAt }} · {{ activeTask.archivedBy }}
           </span>
-          <el-button class="mdt-summary-trigger" size="small" @click="openSummary">
-            阶段性总结
-          </el-button>
-          <el-button class="mdt-final-trigger" size="small" @click="openFinalOpinion">
-            最终综合意见
-          </el-button>
           <el-button class="patient-comm-btn" size="small" @click="openPatientComm">
             患者沟通
-          </el-button>
-          <el-button
-            v-if="canEnd"
-            class="mdt-end"
-            type="danger"
-            plain
-            size="small"
-            @click="handleEnd"
-          >
-            结束会诊
-          </el-button>
-          <el-button
-            v-if="activeTask.status === '已完成'"
-            class="mdt-archive"
-            type="warning"
-            plain
-            size="small"
-            @click="handleArchive"
-          >
-            归档会诊
           </el-button>
         </div>
       </header>
 
-      <div class="mdt-stages">
-        <div
-          v-for="(stage, index) in STAGES"
-          :key="stage.key"
-          class="mdt-stage"
-          :class="`mdt-stage--${stageState(index)}`"
-        >
-          <span class="mdt-stage__dot">{{ index + 1 }}</span>
-          <span class="mdt-stage__label" :title="stage.label">{{ stage.label }}</span>
-        </div>
-      </div>
+      <MdtAiWorkspace
+        v-if="isCollaborationStarted"
+        :task="activeTask"
+        :analysis="activeTask.aiAnalysis"
+        :messages="messages"
+        :patient-messages="patientPublicMessages"
+        :final-opinion="latestFinalOpinion"
+        :collaboration-status="collaborationStatus"
+        :ai-step="activeTask.aiStep || 0"
+        :can-control="isFinalController"
+        @start="startAiAnalysis"
+        @review="openFinalReview"
+        @confirm="handleWorkspaceConfirm"
+        @rediscuss="requestRediscussion"
+        @archive="handleArchive"
+      />
 
-      <ul ref="messagesRef" class="mdt-messages">
+      <ul v-else ref="messagesRef" class="mdt-messages">
         <li
           v-for="message in messages"
           :key="message.id"
@@ -858,7 +1101,7 @@ function completeDispatch(dispatch) {
       </ul>
     </section>
 
-    <section class="mdt-video mb-panel">
+    <section v-if="!isCollaborationStarted" class="mdt-video mb-panel">
       <header class="mdt-video__head">
         <div>
           <h2 class="mdt-video__title">视频会诊</h2>
@@ -866,7 +1109,7 @@ function completeDispatch(dispatch) {
         </div>
         <span class="mdt-video__status" :class="{ 'mdt-video__status--off': videoEnded }">
           <i></i>
-          {{ videoEnded ? '会议已结束' : '已连接（模拟）' }}
+          {{ videoEnded ? '会诊已结束' : '已连接（模拟）' }}
         </span>
       </header>
 
@@ -879,8 +1122,8 @@ function completeDispatch(dispatch) {
         </div>
         <div v-else class="mdt-video__off">
           <el-icon><SwitchButton /></el-icon>
-          <strong>视频会议已结束</strong>
-          <small>本阶段为模拟界面，不包含真实音视频连接</small>
+          <strong>会诊已结束</strong>
+          <small>AI 协作分析阶段不需要音视频连接</small>
         </div>
       </div>
 
@@ -898,6 +1141,7 @@ function completeDispatch(dispatch) {
             circle
             :type="videoMicOn ? 'default' : 'danger'"
             :aria-label="videoMicOn ? '关闭麦克风' : '打开麦克风'"
+            :disabled="videoEnded"
             @click="toggleVideoMic"
           >
             <el-icon><Microphone v-if="videoMicOn" /><Mute v-else /></el-icon>
@@ -909,6 +1153,7 @@ function completeDispatch(dispatch) {
             circle
             :type="videoCameraOn ? 'default' : 'danger'"
             :aria-label="videoCameraOn ? '关闭摄像头' : '打开摄像头'"
+            :disabled="videoEnded"
             @click="toggleVideoCamera"
           >
             <el-icon><VideoCamera v-if="videoCameraOn" /><VideoCameraFilled v-else /></el-icon>
@@ -920,6 +1165,7 @@ function completeDispatch(dispatch) {
             circle
             :type="screenSharing ? 'primary' : 'default'"
             aria-label="共享屏幕"
+            :disabled="videoEnded"
             @click="toggleScreenShare"
           >
             <el-icon><Monitor /></el-icon>
@@ -930,15 +1176,15 @@ function completeDispatch(dispatch) {
           type="danger"
           plain
           size="small"
-          :disabled="videoEnded"
-          @click="endVideoMeeting"
+          :disabled="!canEnd"
+          @click="handleEnd"
         >
-          结束会议
+          {{ videoEnded ? '会诊已结束' : '结束会诊' }}
         </el-button>
       </div>
     </section>
 
-    <footer class="mdt-composer mdt-composer--wide mb-panel">
+    <footer v-if="!isCollaborationStarted" class="mdt-composer mdt-composer--wide mb-panel">
       <div v-if="replyTarget" class="mdt-composer__reply">
         <span class="mdt-composer__reply-text">
           回复 @{{ replyTarget.name }}：{{ replyTarget.content }}
@@ -1037,6 +1283,42 @@ function completeDispatch(dispatch) {
         </div>
       </section>
 
+      <section v-if="storeTask" class="mb-panel mdt-info__card">
+        <header class="ai-card__head">
+          <h2 class="mdt-info__title">会诊收费方案</h2>
+          <el-tag
+            :type="storeTask.feeType === 'paid' ? 'warning' : 'success'"
+            size="small"
+            effect="plain"
+            round
+          >
+            {{ storeTask.feeType === 'paid' ? `收费 ¥${Number(storeTask.feeAmount || 0).toFixed(2)}` : '免费' }}
+          </el-tag>
+        </header>
+        <p class="mdt-info__text">
+          <span class="mdt-info__label">患者确认：</span>
+          {{ storeTask.feeConfirmedAt ? '已确认收费方案' : '尚未确认，患者需明确确认后才能开始会诊' }}
+        </p>
+        <p v-if="storeTask.feeConfirmedAt" class="mdt-info__text">
+          <span class="mdt-info__label">确认时间：</span>{{ storeTask.feeConfirmedAt }}
+        </p>
+        <p v-if="storeTask.feeConfirmedAt" class="mdt-info__text">
+          <span class="mdt-info__label">确认金额：</span>¥{{ Number(storeTask.feeConfirmedAmount || 0).toFixed(2) }}
+        </p>
+        <p v-if="storeTask.feeRevision" class="mdt-info__text mdt-info__text--muted">
+          收费方案已调整 {{ storeTask.feeRevision }} 次，当前等待患者重新确认。
+        </p>
+        <el-button
+          v-if="isFinalController && !['completed', 'cancelled'].includes(storeTask.taskStatus)"
+          size="small"
+          type="primary"
+          plain
+          @click="openFeeAdjust"
+        >
+          调整收费方案
+        </el-button>
+      </section>
+
       <section class="mb-panel mdt-info__card">
         <header class="ai-card__head">
           <h2 class="mdt-info__title">AI 协作 · 主智能体</h2>
@@ -1070,95 +1352,8 @@ function completeDispatch(dispatch) {
         <p class="ai-subtitle">当前协调状态</p>
         <p class="ai-text">{{ aiPanel.coordinator.coordination }}</p>
 
-        <div v-if="!finished" class="ai-workflow">
-          <p class="ai-subtitle">流程协调（演示）</p>
-          <div class="ai-actions">
-            <el-button
-              v-if="activeTask.stage === 1"
-              class="ai-action ai-action--intake"
-              size="small"
-              @click="simulateIntake"
-            >
-              模拟病例整理与调度
-            </el-button>
-            <el-button
-              v-if="activeTask.stage === 2 && aiPanel.specialists.length"
-              class="ai-action"
-              size="small"
-              @click="simulateAggregate"
-            >
-              汇总专科分析
-            </el-button>
-            <el-button
-              v-if="activeTask.stage >= 2 && activeTask.stage <= 3"
-              class="ai-action"
-              size="small"
-              @click="markDisagreement"
-            >
-              标记意见分歧
-            </el-button>
-            <el-button
-              v-if="activeTask.stage <= 3"
-              class="ai-action ai-action--summary"
-              type="primary"
-              plain
-              size="small"
-              @click="triggerSummary"
-            >
-              触发阶段性总结
-            </el-button>
-            <el-button
-              v-if="
-                latestSummary &&
-                latestSummary.status === '待医生确认' &&
-                latestSummary.content.openQuestions.length
-              "
-              class="ai-action ai-action--dispatch"
-              type="danger"
-              plain
-              size="small"
-              @click="dispatchSpecialists"
-            >
-              发起专科补充分析
-            </el-button>
-            <el-button
-              class="ai-action ai-action--final"
-              size="small"
-              :disabled="!canGenerateFinalOpinion"
-              @click="openFinalOpinion"
-            >
-              生成最终综合意见
-            </el-button>
-          </div>
-          <p v-if="!canGenerateFinalOpinion" class="ai-hint">
-            需先完成阶段性总结（或推进至总结阶段）后才能生成最终综合意见。
-          </p>
-        </div>
-
-        <div v-if="activeTask.dispatches.length" class="ai-dispatch">
-          <p class="ai-subtitle">调度任务</p>
-          <ul class="dispatch-list">
-            <li v-for="item in activeTask.dispatches" :key="item.id" class="dispatch-item">
-              <div class="dispatch-item__head">
-                <span class="dispatch-item__agents">{{ item.specialists.join('、') }}</span>
-                <StatusTag :status="item.status" />
-              </div>
-              <p class="dispatch-item__reason">原因：{{ item.reason }}</p>
-              <div class="dispatch-item__foot">
-                <span class="dispatch-item__time">{{ item.createdAt }}</span>
-                <el-button
-                  v-if="!finished && item.status === '进行中'"
-                  link
-                  size="small"
-                  type="primary"
-                  @click="completeDispatch(item)"
-                >
-                  完成调度并返回讨论
-                </el-button>
-              </div>
-            </li>
-          </ul>
-        </div>
+        <p class="ai-subtitle">最终意见状态</p>
+        <p class="ai-text">{{ aiFinalStatusText }}</p>
       </section>
 
       <section class="mb-panel mdt-info__card">
@@ -1223,18 +1418,9 @@ function completeDispatch(dispatch) {
     <MdtFinalOpinionDrawer
       v-model="finalVisible"
       :task="activeTask"
-      :can-generate="canGenerateFinalOpinion"
-      @generate="generateFinalOpinion"
+      :can-generate="false"
       @save="saveFinalReview"
       @confirm="confirmFinalOpinion"
-    />
-
-    <MdtSummaryDrawer
-      v-model="summaryVisible"
-      :task="activeTask"
-      :can-generate="canGenerateSummary"
-      @generate="generateSummary"
-      @confirm="confirmSummary"
     />
 
     <el-drawer
@@ -1373,6 +1559,26 @@ function completeDispatch(dispatch) {
         </label>
 
         <label class="create-field">
+          <span class="create-field__label">收费方式</span>
+          <el-select v-model="form.feeType">
+            <el-option label="免费会诊（不生成支付订单）" value="free" />
+            <el-option label="收费会诊（患者需确认金额）" value="paid" />
+          </el-select>
+        </label>
+
+        <label v-if="form.feeType === 'paid'" class="create-field">
+          <span class="create-field__label">会诊收费金额（元）</span>
+          <el-input-number
+            v-model="form.feeAmount"
+            :min="1"
+            :max="100000"
+            :precision="2"
+            :step="10"
+            controls-position="right"
+          />
+        </label>
+
+        <label class="create-field">
           <span class="create-field__label">给患者的邀请留言</span>
           <el-input
             v-model="form.inviteMessage"
@@ -1403,6 +1609,47 @@ function completeDispatch(dispatch) {
         <el-button type="primary" @click="submitCreate">确认发起</el-button>
       </template>
     </el-dialog>
+
+    <el-dialog
+      v-model="feeAdjustVisible"
+      title="调整会诊收费方案"
+      width="500px"
+      :append-to-body="false"
+    >
+      <div class="create-form">
+        <el-alert
+          v-if="storeTask?.feeConfirmedAt"
+          type="warning"
+          :closable="false"
+          show-icon
+          title="患者已确认当前收费方案"
+          description="调整后将取消原确认，患者需要重新确认新金额；已生成的支付订单金额不会改变。"
+        />
+        <label class="create-field">
+          <span class="create-field__label">收费方式</span>
+          <el-select v-model="feeAdjustForm.feeType">
+            <el-option label="免费会诊" value="free" />
+            <el-option label="收费会诊" value="paid" />
+          </el-select>
+        </label>
+        <label v-if="feeAdjustForm.feeType === 'paid'" class="create-field">
+          <span class="create-field__label">会诊收费金额（元）</span>
+          <el-input-number
+            v-model="feeAdjustForm.feeAmount"
+            :min="1"
+            :max="100000"
+            :precision="2"
+            :step="10"
+            controls-position="right"
+          />
+        </label>
+        <p v-if="feeAdjustError" class="create-error">{{ feeAdjustError }}</p>
+      </div>
+      <template #footer>
+        <el-button @click="feeAdjustVisible = false">取消</el-button>
+        <el-button type="primary" @click="submitFeeAdjust">确认调整并重新确认</el-button>
+      </template>
+    </el-dialog>
   </section>
 </template>
 
@@ -1417,6 +1664,13 @@ function completeDispatch(dispatch) {
   gap: 16px;
   height: calc(100vh - 112px);
   min-height: 620px;
+}
+
+/* 会诊结束后不再保留视频区，AI 协作工作区占据主区域 */
+.mdt-room--ai-workspace {
+  grid-template-areas: 'chat info';
+  grid-template-columns: minmax(0, 1fr) 288px;
+  grid-template-rows: minmax(0, 1fr);
 }
 
 .mdt-chat,
@@ -2393,6 +2647,11 @@ function completeDispatch(dispatch) {
   color: var(--mb-text-secondary);
 }
 
+.mdt-info__text--muted {
+  font-size: 11px;
+  color: var(--mb-text-muted);
+}
+
 .symptom-tags {
   display: flex;
   flex-wrap: wrap;
@@ -2708,6 +2967,13 @@ function completeDispatch(dispatch) {
   .mdt-info__card {
     flex: 1 1 240px;
   }
+
+  .mdt-room--ai-workspace {
+    grid-template-areas:
+      'chat'
+      'info';
+    grid-template-columns: minmax(0, 1fr);
+  }
 }
 
 @media (max-width: 1080px) {
@@ -2716,6 +2982,13 @@ function completeDispatch(dispatch) {
       'chat'
       'video'
       'composer'
+      'info';
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .mdt-room--ai-workspace {
+    grid-template-areas:
+      'chat'
       'info';
     grid-template-columns: minmax(0, 1fr);
   }

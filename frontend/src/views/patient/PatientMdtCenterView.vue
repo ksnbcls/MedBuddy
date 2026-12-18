@@ -12,10 +12,12 @@ import {
 import { useAuthStore } from '@/stores/auth'
 import { useMdtStore } from '@/stores/mdt'
 import { useReportsStore } from '@/stores/reports'
+import { useBillingStore } from '@/stores/billing'
 
 const authStore = useAuthStore()
 const mdtStore = useMdtStore()
 const reportsStore = useReportsStore()
+const billingStore = useBillingStore()
 const router = useRouter()
 const patientId = computed(() => authStore.user?.patientId)
 
@@ -30,6 +32,10 @@ const reportStatusLabels = {
 const activeTab = ref('invitations')
 const drawerVisible = ref(false)
 const activeConsultation = ref(null)
+const feeConfirmVisible = ref(false)
+const feeConfirmTask = ref(null)
+const feeConfirmMode = ref('accept')
+const feeConfirmChecked = ref(false)
 
 const invitations = computed(() => mdtStore.getInvitations(patientId.value))
 const upcoming = computed(() => mdtStore.getUpcoming(patientId.value))
@@ -68,45 +74,90 @@ function reportLabel(status) {
 
 function patientReport(consultation) {
   if (!consultation.reportId) return null
-  return reportsStore.getPatientReportStatus(consultation.reportId, patientId.value)
+  return reportsStore.getPatientReportById(consultation.reportId, patientId.value)
 }
 
 function canViewReport(consultation) {
-  return patientReport(consultation)?.status === 'published'
+  const report = patientReport(consultation)
+  return Boolean(report && billingStore.canViewReport(report, patientId.value))
+}
+
+function canOpenReport(consultation) {
+  const report = patientReport(consultation)
+  return Boolean(report && ['approved', 'published'].includes(report.status))
 }
 
 function reportStatusLabel(consultation) {
   const report = patientReport(consultation)
-  return report ? reportLabel(report.status) : '暂无已签发报告'
+  if (!report) return '暂无报告'
+  if (!['approved', 'published'].includes(report.status)) return reportLabel(report.status)
+  if (billingStore.canViewReport(report, patientId.value)) {
+    return billingStore.isFreeMdtReport(report) ? '免费开放' : '已支付，已开放'
+  }
+  const state = billingStore.paymentStateForReport(report)
+  if (state === 'pending') return '审核通过，待支付'
+  if (state === 'closed') return '订单已关闭'
+  if (state === 'refunded') return '已退款'
+  return '待生成支付订单'
+}
+
+function reportActionLabel(consultation) {
+  return canViewReport(consultation) ? '查看会诊报告' : '支付并查看报告'
 }
 
 function openReport(consultation) {
-  if (!canViewReport(consultation)) {
-    ElMessage.warning('报告尚未正式签发，暂不可查看')
+  if (!canOpenReport(consultation)) {
+    ElMessage.warning('报告尚未完成审核确认，暂不可查看或支付')
     return
   }
   router.push({ path: '/reports', query: { reportId: consultation.reportId } })
 }
 
-async function acceptInvitation(consultation) {
-  try {
-    await ElMessageBox.confirm(
-      `接受后「${consultation.topic}」将加入待参加会诊，请按时参加。`,
-      '接受会诊邀请',
-      {
-        confirmButtonText: '接受邀请',
-        cancelButtonText: '再想想',
-        type: 'info',
-      },
-    )
-  } catch {
+function feeLabel(task) {
+  return task?.feeType === 'paid' ? `¥${Number(task.feeAmount || 0).toFixed(2)}` : '免费'
+}
+
+function feeConfirmed(task) {
+  return Boolean(task?.feeConfirmedAt)
+}
+
+function openFeeConfirm(consultation, mode = 'accept') {
+  feeConfirmTask.value = consultation
+  feeConfirmMode.value = mode
+  feeConfirmChecked.value = false
+  feeConfirmVisible.value = true
+}
+
+function acceptInvitation(consultation) {
+  openFeeConfirm(consultation, 'accept')
+}
+
+function confirmFeeScheme() {
+  const task = feeConfirmTask.value
+  if (!task) return
+  if (!feeConfirmChecked.value) {
+    ElMessage.warning('请先阅读并确认本次收费方案')
     return
   }
-
-  if (mdtStore.acceptInvitation(consultation.id)) {
-    ElMessage.success('已接受会诊邀请')
-    activeTab.value = 'upcoming'
+  const ok =
+    feeConfirmMode.value === 'accept'
+      ? mdtStore.acceptInvitation(task.id)
+      : mdtStore.confirmFee(task.taskId || task.id, patientId.value)
+  if (!ok) {
+    ElMessage.error('收费方案确认失败，请稍后重试')
+    return
   }
+  feeConfirmVisible.value = false
+  if (feeConfirmMode.value === 'accept') {
+    activeTab.value = 'upcoming'
+    ElMessage.success('已接受会诊邀请并确认收费方案')
+  } else {
+    ElMessage.success('收费方案已重新确认，可继续参加会诊')
+  }
+}
+
+function confirmFeeForAccepted(consultation) {
+  openFeeConfirm(consultation, 'confirm')
 }
 
 async function declineInvitation(consultation) {
@@ -129,6 +180,11 @@ async function declineInvitation(consultation) {
 }
 
 function joinRoom(consultation) {
+  if (!feeConfirmed(consultation)) {
+    ElMessage.warning('请先确认本次会诊收费方案')
+    openFeeConfirm(consultation, 'confirm')
+    return
+  }
   if (mdtStore.joinRoom(consultation.id)) {
     ElMessage.success('已进入会诊室（模拟入口）')
     router.push(`/mdt-room/${consultation.taskId || consultation.id}`)
@@ -185,13 +241,22 @@ function joinRoom(consultation) {
           </div>
         </div>
         <p class="mdt-card__text"><strong>会诊原因：</strong>{{ item.reason }}</p>
+        <p class="mdt-card__text">
+          <strong>收费方案：</strong>
+          <el-tag :type="item.feeType === 'paid' ? 'warning' : 'success'" size="small" effect="plain" round>
+            {{ feeLabel(item) }}
+          </el-tag>
+          <span class="fee-note">
+            {{ item.feeType === 'paid' ? '接受邀请前需明确确认收费金额' : '本次会诊免费，无需支付' }}
+          </span>
+        </p>
         <p class="mdt-card__text"><strong>邀请留言：</strong>{{ item.inviteMessage }}</p>
 
         <footer class="mdt-card__actions">
           <el-button size="small" @click="openDetail(item)">查看详情</el-button>
           <el-button size="small" @click="declineInvitation(item)">拒绝</el-button>
           <el-button type="primary" size="small" @click="acceptInvitation(item)">
-            接受邀请
+            确认参加
           </el-button>
         </footer>
       </article>
@@ -234,12 +299,35 @@ function joinRoom(consultation) {
           </div>
         </div>
 
+        <div class="mdt-card__row">
+          <span>收费方案</span>
+          <div class="tag-row">
+            <el-tag :type="item.feeType === 'paid' ? 'warning' : 'success'" size="small" effect="plain" round>
+              {{ feeLabel(item) }}
+            </el-tag>
+            <el-tag v-if="feeConfirmed(item)" type="success" size="small" effect="plain" round>
+              已确认
+            </el-tag>
+            <el-tag v-else type="danger" size="small" effect="plain" round>
+              待确认收费方案
+            </el-tag>
+          </div>
+        </div>
+
         <footer class="mdt-card__actions">
           <el-button size="small" @click="openDetail(item)">查看详情</el-button>
           <el-button
+            v-if="!feeConfirmed(item)"
+            type="warning"
+            size="small"
+            @click="confirmFeeForAccepted(item)"
+          >
+            确认收费方案
+          </el-button>
+          <el-button
             type="primary"
             size="small"
-            :disabled="item.participation === 'joined'"
+            :disabled="item.participation === 'joined' || !feeConfirmed(item)"
             @click="joinRoom(item)"
           >
             {{ item.participation === 'joined' ? '已进入会诊室' : '进入会诊室' }}
@@ -285,20 +373,21 @@ function joinRoom(consultation) {
 
         <div class="mdt-card__meta">
           <span>患者参与：{{ participationLabel(item.participation) }}</span>
+          <span>收费方案：{{ feeLabel(item) }}</span>
           <span>报告状态：{{ reportStatusLabel(item) }}</span>
         </div>
 
         <footer class="mdt-card__actions">
           <el-button size="small" @click="openDetail(item)">查看详情</el-button>
           <el-button
-            v-if="canViewReport(item)"
+            v-if="canOpenReport(item)"
             type="primary"
             size="small"
             @click="openReport(item)"
           >
-            查看会诊报告
+            {{ reportActionLabel(item) }}
           </el-button>
-          <el-button v-else size="small" disabled>报告未签发</el-button>
+          <el-button v-else size="small" disabled>报告未确认</el-button>
         </footer>
       </article>
 
@@ -349,7 +438,41 @@ function joinRoom(consultation) {
             <span>报告状态</span>
             <strong>{{ reportStatusLabel(activeConsultation) }}</strong>
           </div>
+          <div class="info-item">
+            <span>收费方案</span>
+            <strong>{{ feeLabel(activeConsultation) }}</strong>
+          </div>
+          <div class="info-item">
+            <span>收费确认</span>
+            <el-tag
+              :type="feeConfirmed(activeConsultation) ? 'success' : 'warning'"
+              size="small"
+              effect="plain"
+              round
+            >
+              {{ feeConfirmed(activeConsultation) ? '已确认' : '待确认' }}
+            </el-tag>
+          </div>
         </div>
+
+        <el-alert
+          v-if="!feeConfirmed(activeConsultation)"
+          type="warning"
+          :closable="false"
+          show-icon
+          title="本次会诊收费方案尚未确认"
+          :description="`本次方案为${feeLabel(activeConsultation)}，确认参加即代表接受本次收费方案，确认后需医生调整并重新发起的才能变更。`"
+        />
+
+        <el-button
+          v-if="!feeConfirmed(activeConsultation) && ['invited', 'accepted'].includes(activeConsultation.participation)"
+          type="primary"
+          plain
+          size="small"
+          @click="openFeeConfirm(activeConsultation, activeConsultation.participation === 'invited' ? 'accept' : 'confirm')"
+        >
+          {{ activeConsultation.participation === 'invited' ? '确认参加并确认收费方案' : '确认收费方案' }}
+        </el-button>
 
         <section>
           <h3>参与医生</h3>
@@ -393,7 +516,7 @@ function joinRoom(consultation) {
             type="primary"
             plain
             size="small"
-            :disabled="activeConsultation.participation === 'joined'"
+            :disabled="activeConsultation.participation === 'joined' || !feeConfirmed(activeConsultation)"
             @click="joinRoom(activeConsultation)"
           >
             {{ activeConsultation.participation === 'joined' ? '已进入会诊室' : '进入会诊室' }}
@@ -401,10 +524,54 @@ function joinRoom(consultation) {
         </section>
 
         <p class="drawer-note">
-          患者不展示 AI 内部推理过程；会诊报告仅在医生审核签发后开放。
+          患者不展示 AI 内部推理过程；MDT 报告在主治医生确认最终意见后完成审核，收费报告需支付成功后开放。
         </p>
       </div>
     </el-drawer>
+
+    <el-dialog
+      v-model="feeConfirmVisible"
+      :title="feeConfirmMode === 'accept' ? '确认参加会诊并确认收费方案' : '确认本次会诊收费方案'"
+      width="540px"
+      :append-to-body="false"
+    >
+      <div v-if="feeConfirmTask" class="fee-confirm">
+        <div class="fee-confirm__head">
+          <h3>{{ feeConfirmTask.topic }}</h3>
+          <el-tag
+            :type="feeConfirmTask.feeType === 'paid' ? 'warning' : 'success'"
+            effect="plain"
+            round
+          >
+            {{ feeLabel(feeConfirmTask) }}
+          </el-tag>
+        </div>
+        <p><span>主诊医生：</span>{{ feeConfirmTask.chiefDoctor?.name }} · {{ feeConfirmTask.chiefDoctor?.department }}</p>
+        <p><span>会诊原因：</span>{{ feeConfirmTask.reason }}</p>
+        <p><span>收费说明：</span>{{ feeConfirmTask.feeType === 'paid' ? '本次为收费会诊，确认后将保存收费金额快照，医生不能直接修改已确认金额。' : '本次为免费会诊，确认后无需支付。' }}</p>
+        <el-alert
+          v-if="feeConfirmTask.feeType === 'paid'"
+          type="warning"
+          :closable="false"
+          show-icon
+          title="确认后即接受本次收费金额"
+          description="如需调整金额，医生必须取消原方案并重新向您发起确认，您再次确认后才能继续。"
+        />
+        <el-checkbox v-model="feeConfirmChecked">
+          {{
+            feeConfirmTask.feeType === 'paid'
+              ? `我已阅读并确认本次会诊收费 ${feeLabel(feeConfirmTask)}，同意按此金额接受会诊`
+              : '我已知晓本次会诊为免费，并确认参加/继续本次会诊'
+          }}
+        </el-checkbox>
+      </div>
+      <template #footer>
+        <el-button @click="feeConfirmVisible = false">取消</el-button>
+        <el-button type="primary" :disabled="!feeConfirmChecked" @click="confirmFeeScheme">
+          {{ feeConfirmMode === 'accept' ? '确认参加' : '确认收费方案' }}
+        </el-button>
+      </template>
+    </el-dialog>
   </section>
 </template>
 
@@ -524,6 +691,43 @@ function joinRoom(consultation) {
 
 .mdt-card__text strong {
   font-weight: 500;
+  color: var(--mb-text);
+}
+
+.fee-note {
+  margin-left: 6px;
+  font-size: 11px;
+  color: var(--mb-text-muted);
+}
+
+.fee-confirm {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  font-size: 13px;
+  color: var(--mb-text-secondary);
+}
+
+.fee-confirm p {
+  margin: 0;
+  line-height: 1.7;
+}
+
+.fee-confirm p span {
+  font-weight: 500;
+  color: var(--mb-text);
+}
+
+.fee-confirm__head {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.fee-confirm__head h3 {
+  margin: 0;
+  font-size: 15px;
   color: var(--mb-text);
 }
 

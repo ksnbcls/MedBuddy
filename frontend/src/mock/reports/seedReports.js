@@ -90,6 +90,11 @@ const aiReports = patientReports
       legacyId: item.id,
       generated: false,
       priority: index === 0 ? '中' : '低',
+      department: '心血管内科',
+      feeType: 'platform',
+      feeAmount: 0,
+      feeConfirmedAt: '',
+      reviewTasks: [],
     }
   })
 
@@ -101,6 +106,11 @@ const doctorMdtReports = doctorReports.map((item) => {
   }
   const status = statusMap[item.status] ?? 'pending_review'
   const reviewerId = 'D01'
+  const paidFees = {
+    'CR-20261206-01': 199,
+    'CR-20261205-02': 99,
+  }
+  const feeAmount = paidFees[item.id] ?? 0
   return {
     reportId: `RPT-MDT-${item.mdtId}`,
     reportType: 'mdt_consultation',
@@ -138,6 +148,10 @@ const doctorMdtReports = doctorReports.map((item) => {
     priority: item.priority,
     department: item.department,
     participants: [...item.participants],
+    feeType: feeAmount > 0 ? 'paid' : 'free',
+    feeAmount,
+    feeConfirmedAt: item.submittedAt,
+    reviewTasks: [],
   }
 })
 
@@ -171,6 +185,10 @@ const patientOnlyMdt = patientReports
     priority: '中',
     department: '心血管内科',
     participants: [...item.participants],
+    feeType: item.id === 'PR-20261207-04' ? 'paid' : 'free',
+    feeAmount: item.id === 'PR-20261207-04' ? 199 : 0,
+    feeConfirmedAt: item.reviewedAt,
+    reviewTasks: [],
   }))
 
 export const seedReports = [...aiReports, ...doctorMdtReports, ...patientOnlyMdt]

@@ -1,7 +1,56 @@
-import { ref } from 'vue'
+import { ref, watch } from 'vue'
 import { defineStore } from 'pinia'
 import { doctorRelationsSeed } from '@/mock/patient/doctorRelations'
 import { getDoctorById } from '@/mock/patient/doctors'
+
+export const RELATIONS_STORE_KEY = 'medbuddy:doctor-relations-v1'
+
+function resolveStorage() {
+  try {
+    if (typeof window !== 'undefined' && window.localStorage) return window.localStorage
+    if (typeof globalThis !== 'undefined' && globalThis.localStorage) return globalThis.localStorage
+    return null
+  } catch {
+    return null
+  }
+}
+
+function clone(value) {
+  return value === undefined ? undefined : JSON.parse(JSON.stringify(value))
+}
+
+function readJson(key, fallback) {
+  try {
+    const raw = resolveStorage()?.getItem(key)
+    const parsed = raw ? JSON.parse(raw) : null
+    return parsed ?? clone(fallback)
+  } catch {
+    return clone(fallback)
+  }
+}
+
+function writeJson(key, value) {
+  try {
+    resolveStorage()?.setItem(key, JSON.stringify(value))
+  } catch {
+    // localStorage 不可用时仅保留内存状态
+  }
+}
+
+function normalizeRelation(item) {
+  return {
+    id: item.id,
+    doctorId: item.doctorId,
+    patientId: item.patientId,
+    initiator: item.initiator === 'doctor' ? 'doctor' : 'patient',
+    status: ['pending', 'accepted', 'rejected', 'cancelled'].includes(item.status)
+      ? item.status
+      : 'pending',
+    message: item.message ?? '',
+    createdAt: item.createdAt ?? item.updatedAt ?? '',
+    updatedAt: item.updatedAt ?? item.createdAt ?? '',
+  }
+}
 
 function nowText() {
   const now = new Date()
@@ -10,7 +59,23 @@ function nowText() {
 }
 
 export const useDoctorRelationsStore = defineStore('doctorRelations', () => {
-  const relations = ref(doctorRelationsSeed.map((item) => ({ ...item })))
+  const persisted = readJson(RELATIONS_STORE_KEY, null)
+  const persistedList = Array.isArray(persisted)
+    ? persisted
+    : Array.isArray(persisted?.relations)
+      ? persisted.relations
+      : null
+  const initialRelations =
+    persistedList?.length
+      ? persistedList.filter((item) => item && item.doctorId && item.patientId).map(normalizeRelation)
+      : doctorRelationsSeed.map(normalizeRelation)
+  const relations = ref(initialRelations)
+
+  watch(
+    relations,
+    (value) => writeJson(RELATIONS_STORE_KEY, { version: 1, relations: value }),
+    { deep: true },
+  )
 
   function latestForDoctor(patientId, doctorId) {
     return (

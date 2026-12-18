@@ -13,8 +13,10 @@ import {
   relationStatusTypes,
 } from '@/mock/patient/doctorRelations'
 import { useDoctorRelationsStore } from '@/stores/doctorRelations'
+import { useReportsStore } from '@/stores/reports'
 
 const relationsStore = useDoctorRelationsStore()
+const reportsStore = useReportsStore()
 const patientList = ref(seedPatients.map((item) => ({ ...item })))
 const activeTab = ref('mine')
 const keyword = ref('')
@@ -197,7 +199,8 @@ async function acceptApplication(relation) {
   }
 
   if (relationsStore.acceptPatientApplication(relation.id)) {
-    ElMessage.success('已接受申请，患者已加入我的患者')
+    reportsStore.onRelationAccepted(relation.patientId, relation.doctorId)
+    ElMessage.success('已接受申请，患者已加入我的患者，报告审核任务已同步生成')
   }
 }
 
@@ -213,6 +216,7 @@ async function rejectApplication(relation) {
   }
 
   if (relationsStore.rejectPatientApplication(relation.id)) {
+    reportsStore.onRelationRejected(relation.patientId, relation.doctorId)
     ElMessage.success('已拒绝该患者的申请')
   }
 }

@@ -59,24 +59,40 @@ describe('患者端会诊中心', () => {
     await switchTab(wrapper, '我的会诊')
     await flushPromises()
     expect(wrapper.text()).toContain('患者参与：已参加')
-    expect(wrapper.text()).toContain('报告状态：暂无已签发报告')
+    expect(wrapper.text()).toContain('报告状态：暂无报告')
+    expect(wrapper.text()).toContain('收费方案：免费')
   })
 
-  it('接受邀请后进入待参加会诊', async () => {
+  it('接受邀请前必须确认收费方案', async () => {
     const { wrapper, pinia } = mountView()
     await flushPromises()
-    const confirmSpy = vi.spyOn(ElMessageBox, 'confirm').mockResolvedValue('confirm')
 
     await cardByTopic(wrapper, '胸闷症状复查多学科会诊')
       .findAll('button')
-      .find((item) => item.text() === '接受邀请')
+      .find((item) => item.text() === '确认参加')
       .trigger('click')
     await flushPromises()
 
-    expect(confirmSpy).toHaveBeenCalled()
+    const dialog = wrapper.find('.el-dialog')
+    expect(dialog.exists()).toBe(true)
+    expect(dialog.text()).toContain('¥199.00')
+    expect(dialog.text()).toContain('我已阅读并确认本次会诊收费')
+    expect(
+      useMdtStore(pinia).getTask('PMDT-20261212-01').participation,
+    ).toBe('invited')
+
+    wrapper.findComponent({ name: 'ElCheckbox' }).vm.$emit('update:modelValue', true)
+    await flushPromises()
+    await dialog
+      .findAll('button')
+      .find((item) => item.text() === '确认参加')
+      .trigger('click')
+    await flushPromises()
+
     expect(
       useMdtStore(pinia).getTask('PMDT-20261212-01').participation,
     ).toBe('accepted')
+    expect(useMdtStore(pinia).getTask('PMDT-20261212-01').feeConfirmedAmount).toBe(199)
     expect(wrapper.text()).toContain('已接受')
   })
 
@@ -136,14 +152,14 @@ describe('患者端会诊中心', () => {
     await flushPromises()
 
     const approved = cardByTopic(wrapper, '反复胸痛伴气短：冠心病风险评估')
-    expect(approved.text()).toContain('已签发')
+    expect(approved.text()).toContain('免费开放')
     const reportButton = approved
       .findAll('button')
       .find((item) => item.text() === '查看会诊报告')
     expect(reportButton.exists()).toBe(true)
 
     const pending = cardByTopic(wrapper, '肺结节随访方案会诊')
-    expect(pending.text()).toContain('暂无已签发报告')
+    expect(pending.text()).toContain('暂无报告')
     expect(
       pending.findAll('button').some((item) => item.text() === '查看会诊报告'),
     ).toBe(false)
