@@ -1,0 +1,13 @@
+# Python 3.13; versions below were installed and verified in backend/.venv.
+fastapi==0.168.5
+uvicorn==0.58.0
+pydantic==2.14.4
+pydantic-settings==2.16.4
+SQLAlchemy==2.0.41
+PyMySQL==1.2.4
+cryptography==51.0.1
+python-dotenv==1.2.4
+
+# Test dependencies for the phase 1 health and schema tests.
+pytest==9.2.0
+httpx2==2.18.2
