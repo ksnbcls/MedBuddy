@@ -10,17 +10,21 @@ import ReportReviewerDialog from '@/components/patient/ReportReviewerDialog.vue'
 import { useAuthStore } from '@/stores/auth'
 import { useReportsStore } from '@/stores/reports'
 import { useBillingStore, ORDER_STATUS_TYPES } from '@/stores/billing'
+import { useMdtStore } from '@/stores/mdt'
 import { getDoctorById } from '@/mock/patient/doctors'
 
 const route = useRoute()
 const authStore = useAuthStore()
 const reportsStore = useReportsStore()
 const billingStore = useBillingStore()
+const mdtStore = useMdtStore()
 const patientId = computed(() => authStore.user?.patientId)
 
 const keyword = ref('')
 const typeFilter = ref('')
 const statusFilter = ref('')
+const currentPage = ref(1)
+const pageSize = 4
 const drawerVisible = ref(false)
 const activeReportId = ref('')
 const reviewerVisible = ref(false)
@@ -60,6 +64,17 @@ const allReports = computed(() =>
     const canView = billingStore.canViewReport(report, patientId.value)
     const paymentState = billingStore.paymentStateForReport(report)
     const relationPending = Boolean(summary.preferredReviewerId && !activeTask && !summary.reviewerId)
+    const mdtTask =
+      summary.reportType === 'mdt_consultation'
+        ? mdtStore.getTask(summary.sourceId)
+        : null
+    const reportTime =
+      summary.reportType === 'ai_consultation'
+        ? summary.consultationStartedAt || summary.createdAt
+        : mdtTask?.scheduledAt ||
+          mdtTask?.startedAt ||
+          summary.mdtConsultationTime ||
+          summary.createdAt
     return {
       ...summary,
       report,
@@ -70,6 +85,9 @@ const allReports = computed(() =>
       paymentState,
       paymentLabel: billingStore.paymentLabelForReport(report),
       amount: billingStore.amountForReport(report),
+      reportTimeLabel:
+        summary.reportType === 'ai_consultation' ? '问诊开始时间' : '会诊时间',
+      reportTime: reportTime || '—',
       reviewerName: summary.reviewerId
         ? getDoctorById(summary.reviewerId)?.name ?? summary.reviewerId
         : '待选择',
@@ -88,11 +106,26 @@ const filteredReports = computed(() => {
     const matchesKeyword =
       !kw ||
       report.title.toLowerCase().includes(kw) ||
-      report.reportId.toLowerCase().includes(kw)
+      report.reportId.toLowerCase().includes(kw) ||
+      report.department.toLowerCase().includes(kw)
     const matchesType = !typeFilter.value || report.reportType === typeFilter.value
     const matchesStatus = !statusFilter.value || report.status === statusFilter.value
     return matchesKeyword && matchesType && matchesStatus
   })
+})
+
+const paginatedReports = computed(() => {
+  const start = (currentPage.value - 1) * pageSize
+  return filteredReports.value.slice(start, start + pageSize)
+})
+
+watch([keyword, typeFilter, statusFilter], () => {
+  currentPage.value = 1
+})
+
+watch(filteredReports, (list) => {
+  const maxPage = Math.max(1, Math.ceil(list.length / pageSize))
+  if (currentPage.value > maxPage) currentPage.value = maxPage
 })
 
 const stats = computed(() => {
@@ -123,7 +156,7 @@ const stats = computed(() => {
       label: '可查看',
       value: unlocked,
       unit: '份',
-      trend: '已审核且满足支付/免费条件',
+      trend: '已审核且完成支付',
       icon: 'CircleCheck',
       tone: 'teal',
     },
@@ -143,7 +176,6 @@ function statusType(status) {
 }
 
 function paymentType(state) {
-  if (state === 'free') return 'success'
   if (state === 'not_created') return 'info'
   return ORDER_STATUS_TYPES[state] ?? 'info'
 }
@@ -241,7 +273,7 @@ watch(() => [route.query.reportId, route.query.selectReviewer], openFromQuery)
         <el-input
           v-model="keyword"
           class="toolbar__search"
-          placeholder="搜索报告名称 / 报告编号"
+          placeholder="搜索报告名称 / 科室 / 报告编号"
           clearable
         >
           <template #prefix>
@@ -271,9 +303,16 @@ watch(() => [route.query.reportId, route.query.selectReviewer], openFromQuery)
         <span class="toolbar__count">共 {{ filteredReports.length }} 份报告</span>
       </div>
 
-      <el-table :data="filteredReports" row-key="reportId" empty-text="暂无报告">
-        <el-table-column prop="reportId" label="报告编号" min-width="180" />
-        <el-table-column prop="title" label="报告标题" min-width="200" />
+      <el-table :data="paginatedReports" row-key="reportId" empty-text="暂无报告">
+        <el-table-column label="问诊开始时间 / 会诊时间" min-width="185">
+          <template #default="{ row }">
+            <div class="report-time">
+              <span class="report-time__label">{{ row.reportTimeLabel }}</span>
+              <span>{{ row.reportTime }}</span>
+            </div>
+          </template>
+        </el-table-column>
+        <el-table-column prop="department" label="科室" min-width="140" />
         <el-table-column label="报告类型" width="120">
           <template #default="{ row }">{{ typeLabel(row.reportType) }}</template>
         </el-table-column>
@@ -297,7 +336,7 @@ watch(() => [route.query.reportId, route.query.selectReviewer], openFromQuery)
         </el-table-column>
         <el-table-column label="金额" width="100">
           <template #default="{ row }">
-            {{ row.paymentState === 'free' ? '免费' : `¥${Number(row.amount || 0).toFixed(2)}` }}
+            ¥{{ Number(row.amount || 0).toFixed(2) }}
           </template>
         </el-table-column>
         <el-table-column label="创建时间" min-width="140">
@@ -311,6 +350,16 @@ watch(() => [route.query.reportId, route.query.selectReviewer], openFromQuery)
           </template>
         </el-table-column>
       </el-table>
+
+      <div v-if="filteredReports.length > pageSize" class="pagination">
+        <el-pagination
+          v-model:current-page="currentPage"
+          :page-size="pageSize"
+          :total="filteredReports.length"
+          layout="total, prev, pager, next"
+          background
+        />
+      </div>
     </section>
 
     <ReportDetailDrawer
@@ -342,6 +391,9 @@ watch(() => [route.query.reportId, route.query.selectReviewer], openFromQuery)
 .toolbar__select { width: 155px; }
 .toolbar__count { margin-left: auto; font-size: 12px; color: var(--mb-text-muted); }
 .task-note { margin: 4px 0 0; font-size: 11px; color: var(--mb-text-muted); }
+.report-time { display: flex; flex-direction: column; gap: 2px; }
+.report-time__label { font-size: 11px; color: var(--mb-text-muted); }
+.pagination { display: flex; justify-content: flex-end; margin-top: 16px; }
 @media (max-width: 1080px) {
   .report-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .toolbar__count { margin-left: 0; }

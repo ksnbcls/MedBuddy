@@ -1,44 +1,40 @@
 # MedBuddy 核心数据实体分析
 
-> 依据：前端 `mock`、Pinia Store、页面字段和交互逻辑。
-> **重要：本文不是最终数据库表结构，不包含 SQL。** 字段用于后续 MySQL 设计输入；标注“推断”的实体前端没有独立表结构，需要业务确认。
-> 置信度：
-> - **高**：前端有明确字段/Store/页面；
-> - **中**：多个 Mock 或页面隐含，需要归一；
-> - **低/待确认**：前端未实现，仅为后端设计建议。
+> 更新时间：2026-12-19  
+> 依据：当前前端 `mock`、Pinia Store、页面字段和持久化逻辑。  
+> **重要：本文描述前端数据实体与已落地的 V002 数据库映射，不包含最终 SQL。**  
+> 当前数据库已通过 V002 增量迁移达到 27 张表，已包含支付订单、报告审核任务、MDT 收费/AI 协作和 ASR 字段。
 
 ---
 
 ## 1. 实体总览
 
-| 实体 | 前端是否存在 | 置信度 | 说明 |
-|---|---|---|---|
-| 用户账号 Account | 是（auth） | 高 | 登录主体 |
-| 患者 Patient | 是（profile + patient list） | 高 | 与账号 1:1 |
-| 医生 Doctor | 是（doctors + doctor profile） | 高 | 与账号 1:1 |
-| 科室 Department | 否，仅字符串 | 中 | 需要独立实体 |
-| 机构 Organization | 否，仅字符串 | 中 | 专家/医生机构 |
-| 健康档案 HealthProfile | 是（患者档案内） | 高 | 可拆子实体 |
-| 医患关系 DoctorPatientRelation | 是（Store） | 高 | 申请/邀请/接受 |
-| 病例/就诊 Case | 是（patientCases） | 高 | 静态只读 |
-| 病例用药 CaseMedication | 是（嵌套） | 高 | 可拆 |
-| 病例随访 CaseFollowUp | 是（嵌套） | 高 | 可拆 |
-| AI 问诊 AIConsultation | 否（无主记录） | 中/待确认 | 只有消息和报告 |
-| 问诊消息 ConsultationMessage | 是（内存） | 高 | 无持久化 |
-| MDT 会诊任务 MdtTask | 是（Store + 页面） | 高 | 两套状态 |
-| 会诊参与医生 MdtParticipant | 是（task.doctors） | 高 | 多对多 |
-| 会诊讨论消息 MdtMessage | 是（页面 + Store） | 高 | 双数据源 |
-| 患者补充资料 PatientSupplement | 是（Store） | 高 | 仅 MDT |
-| AI 智能体 AgentDefinition | 否（分散配置） | 中 | 需要注册表 |
-| 智能体运行 AgentRun | 否（静态面板） | 中/待确认 | 只有展示结果 |
-| 附件 Attachment | 是（临时对象） | 高 | 无真实存储 |
-| 统一报告 Report | 是（Store） | 高 | AI/MDT 共用 |
-| 报告审核记录 ReportReviewAction | 是（history 数组） | 高 | 建议拆表 |
-| 专家入驻申请 ExpertApplication | 是（admin） | 高 | 申请审核 |
-| 通知 Notification | 否 | 低/待确认 | 只有偏好/静态未读 |
-| 审计日志 AuditLog | 是（静态） | 高 | 只读演示 |
-| 角色权限 RolePermission | 是（静态矩阵） | 中 | 未生效 |
-| 系统设置 SystemSetting | 是（静态） | 中 | 未生效 |
+| 实体 | 前端是否存在 | 前端持久化 | 当前数据库情况 | 说明 |
+|---|---|---|---|---|
+| 用户账号 Account | 是 | localStorage | 已有 `account` | 登录主体 |
+| 患者 Patient | 是 | localStorage | 已有 `patient` | 与账号 1:1 |
+| 患者健康档案 | 是 | localStorage | 已有 | 过敏、慢病、病史等 |
+| 医生 Doctor | 是 | 静态/页面 | 已有 `doctor` | 与账号 1:1 |
+| 科室/机构 | 是字符串 | 静态 | 已有 | 医生目录仍不完全统一 |
+| 医患关系 Relation | 是 | localStorage | 已有 `doctor_patient_relation` | 申请/邀请/接受/拒绝 |
+| 病例 Case | 是 | 静态 | 已有 | 仍为静态只读 |
+| AI 问诊 Consultation | 否（无主实体） | 无 | 已有 `ai_consultation` | 前端仍未使用主记录 |
+| AI 问诊消息 | 是 | 页面内存 | 已有 `ai_consultation_message` | 前端未持久化 |
+| MDT 会诊任务 | 是 | localStorage | 已有 `mdt_consultation`，V002 增加收费/AI 协作字段 | 前端增加收费字段 |
+| MDT 参与医生 | 是 | Store | 已有 `mdt_consultation_doctor`，V002 增加拒绝原因 | 仍需与前端参与状态同步 |
+| MDT 消息 | 是 | localStorage | 已有 `mdt_consultation_message`，V002 增加 ASR/修正字段 | 前端增加 ASR/修正字段 |
+| 患者补充资料 | 是 | localStorage | 现有消息表可承载 | 前端使用 `patientSupplements` |
+| AI 智能体 | 是配置 | 静态 | 无独立运行表 | 建议后续预留 |
+| 附件 | 是临时对象 | 页面内存/文件名 | 已有 `file_resource` | 未真实上传 |
+| 统一报告 | 是 | localStorage | 已有 `medical_report`，V002 增加意向审核/推荐科室 | AI/MDT 共用 |
+| 报告审核任务 | 是 | 报告内 `reviewTasks` | 已有 `report_review_task` | V002 新增独立审核任务表 |
+| 支付订单 | 是 | localStorage | 已有 `payment_order` | V002 新增订单表 |
+| 报告审核动作历史 | 是 | 报告内 `history` | 审核任务已拆表，报告 `history` 仍内嵌 | 后续由后端 DTO 统一 |
+| 专家申请 | 是 | 本地静态 | 无独立表/待讨论 | 当前管理员 Mock |
+| 通知 | 否 | 静态 | 无 | 尚未实现 |
+| 审计日志 | 是 | localStorage | 已有 `audit_log` | 字段基本可复用 |
+| 角色权限 | 是 | 静态 | 已有 | 当前前端矩阵未生效 |
+| 系统设置 | 是 | localStorage（价格） | 已有 `system_setting` | 可保存 AI 报告价格 |
 
 ---
 
@@ -46,789 +42,472 @@
 
 ### 2.1 用户账号 Account
 
-来源：`mock/auth/accounts.js`、`stores/auth.js`、`mock/admin/users.js`。
+来源：`mock/auth/accounts.js`、`stores/auth.js`。
 
-| 字段 | 说明 |
-|---|---|
-| id | 账号 ID，当前 `A1001` 形式 |
-| account | 登录账号（手机号/用户名） |
-| phone | 手机号 |
-| password | 当前为明文 Mock，后端必须替换为 password_hash |
-| role | `patient` / `doctor` / `admin` |
-| name | 展示姓名 |
-| patient_id | 患者账号关联患者 ID |
-| doctor_id | 医生账号关联医生 ID |
-| status | `启用` / `禁用` |
-| created_at | 注册/创建时间 |
-| last_login | 最后登录（管理员用户列表有，认证账号未持久化） |
+字段：
 
-关系：
+- id：账号 ID，如 `A1001`；
+- account/phone：登录账号；
+- password：当前为 Mock 明文，后端必须改为哈希；
+- role：`patient / doctor / admin`；
+- name：展示姓名；
+- patient_id / doctor_id：身份映射；
+- status：启用/禁用；
+- created_at。
 
-- 患者账号 1:1 患者；
-- 医生账号 1:1 医生；
-- 管理员账号不关联患者/医生；
-- 管理员用户管理的 `U100x` 与认证账号 `A100x` **不是同一 ID**，当前未映射。
+当前浏览器持久化：
 
-### 2.2 患者 Patient / 患者档案
-
-来源：`mock/patient/profile.js`、`stores/auth.js` 的 local profile。
-
-| 字段 | 说明 |
-|---|---|
-| id | P2026xxxx 患者编号 |
-| name | 姓名 |
-| gender | 性别 |
-| age | 年龄（当前直接存年龄，非出生日期） |
-| phone | 手机号 |
-| id_card | 身份证（当前脱敏） |
-| address | 地址 |
-| blood_type | 血型 |
-| height / weight | 身高体重（字符串） |
-| registered_at | 注册时间 |
-| status | 医生端另有“正常/重点关注/待随访”，不是账号状态 |
-
-健康档案可拆字段：
-
-- `allergies[]` 过敏史；
-- `chronic_diseases[]` 慢性病；
-- `medical_history[]` 既往史；
-- `surgeries[]` 手术史；
-- `emergency_contact` 紧急联系人（姓名/关系/电话）；
-- `preferences` 通知偏好；
-- `privacy` 共享/科研授权。
-
-建议拆分：
-
-- `patient_profile` 基本资料；
-- `patient_allergy`；
-- `patient_chronic_disease`；
-- `patient_medical_history`；
-- `patient_surgery`；
-- `patient_emergency_contact`；
-- `patient_preference` / `patient_privacy_consent`。
-
-是否需要拆细由查询需求决定；如果仅展示，JSON 也可，但过敏/慢病可能用于 CDSS，建议结构化。
-
-### 2.3 医生 Doctor
-
-来源：`mock/patient/doctors.js`、`mock/doctor/profile.js`、`mock/doctor/mdtRooms.js`。
-
-| 字段 | 说明 |
-|---|---|
-| id | D01 形式 |
-| account_id | 对应登录账号（当前未显式保存） |
-| name | 姓名 |
-| gender | 性别 |
-| employee_no | 工号 |
-| department | 科室字符串（建议改 department_id） |
-| title | 职称 |
-| organization / hospital | 所属机构 |
-| phone / email | 联系方式 |
-| bio | 简介 |
-| specialties[] | 擅长领域 |
-| years | 从业年限 |
-| status | 在职/离职/入驻状态 |
-| joined_at | 入职时间 |
-| last_login | 最后登录 |
+- `medbuddy:auth-session`
+- `medbuddy:auth-accounts`
+- `medbuddy:patient-profiles`
 
 问题：
 
-- 医生目录 `D0x`、认证账号 `A100x`、管理员用户 `U100x`、专家申请 `E-2026-xxx` 之间没有映射；
-- 专家（外部专家）与本院医生是否同一实体未确定；
-- “医生/专家端”共用一个角色，但管理员端分为医生用户和专家申请。
+- 管理员用户列表的 `U` ID、认证账号 `A` ID、医生 `D` ID、专家申请 `E` ID 尚未统一映射。
 
-### 2.4 科室 / 机构
+### 2.2 患者 Patient / 健康档案
 
-前端现状：
+来源：`mock/patient/profile.js`、`stores/auth.js`。
 
-- 科室仅为 `department` 字符串；
-- 机构仅为 `hospital` / `organization` 字符串；
-- 没有科室表、机构表、医生-科室任职关系。
+字段：
 
-建议后端实体：
+- id、name、gender、age、phone、id_card、address；
+- blood_type、height、weight；
+- allergies、chronic_diseases、medical_history、surgeries；
+- emergencyContact；
+- preferences；
+- privacy；
+- registeredAt。
 
-- `organization`：医院/机构；
-- `department`：机构下科室；
-- `doctor_affiliation`：医生在机构/科室的执业关系（可支持多点执业）。
+当前健康档案主要在 localStorage 中维护，未与后端分离。
 
-是否需要在毕业设计中支持多机构、多点执业，**待确认**。
+### 2.3 医生 Doctor
 
-### 2.5 医患关系 DoctorPatientRelation
+来源：`mock/patient/doctors.js`、医生资料 Mock、MDT 医生目录。
 
-来源：`mock/patient/doctorRelations.js`、`stores/doctorRelations.js`。
+字段：
+
+- id、name、department、title、hospital、specialties、years、intro；
+- 认证账号关联 `accountId`/`doctorId`；
+- MDT 参与时还包含 `tone`（前端 UI）。
+
+问题：
+
+- 医生目录、认证账号、后台用户、专家申请仍未完全统一；
+- 医生目录中的 `department` 仍是字符串。
+
+### 2.4 医患关系 DoctorPatientRelation
+
+来源：`stores/doctorRelations.js`；持久化键 `medbuddy:doctor-relations-v1`。
 
 | 字段 | 说明 |
 |---|---|
 | id | 关系 ID |
-| patient_id | 患者 |
-| doctor_id | 医生 |
+| doctorId | 医生 ID |
+| patientId | 患者 ID |
 | initiator | `patient` / `doctor` |
-| status | `pending` / `accepted` / `rejected` / `cancelled` |
+| status | `pending / accepted / rejected / cancelled` |
 | message | 申请/邀请留言 |
-| created_at | 创建时间 |
-| updated_at | 更新时间 |
+| createdAt | 创建时间 |
+| updatedAt | 更新时间 |
 
-规则：
+作用：
 
-- 同一患者-医生组合只保留最近一条有效关系；
-- 只有 accepted 进入“我的患者/我的医生”；
-- 用于 AI 报告默认审核医生分配；
-- 当前无解除关系、黑名单、有效期。
+- 患者选择审核医生的有效关联来源；
+- 医生接受患者申请后，触发 AI 报告审核任务；
+- 患者接受医生邀请后，触发对应待审任务；
+- 医生“我的患者”和患者“我的医生”。
 
-建议补充：
+当前无解除关系、黑名单、有效期；后续是否需要由业务确认。
 
-- `accepted_at`、`rejected_at`、`cancelled_at`、`handled_by`；
-- 如支持解除，增加 `terminated` 状态及历史表。
-
-### 2.6 病例 / 就诊 Case
-
-来源：`mock/patient/cases.js`；医生端 `mock/doctor/patients.js` 中另有精简病例摘要。
-
-| 字段 | 说明 |
-|---|---|
-| id | C-... 病例号 |
-| patient_id | 患者 |
-| visit_date | 就诊日期 |
-| department | 科室 |
-| doctor | 医生姓名（当前字符串，建议 doctor_id） |
-| type | 门诊/复诊 |
-| diagnosis | 诊断 |
-| status | 随访中/待复诊/已结案 |
-| symptoms[] | 症状 |
-| treatment | 治疗建议 |
-| medications[] | 用药列表 |
-| follow_ups[] | 随访列表 |
-
-用药子实体：
-
-- name；
-- dosage；
-- frequency。
-
-随访子实体：
-
-- date；
-- department；
-- note。
-
-问题：
-
-- 医生端患者详情里的病例摘要与患者端病例是两套静态数据；
-- 没有病例主诉、现病史、体格检查、检查检验、附件；
-- 病例与 AI 问诊/MDT 任务没有关联 ID；
-- 诊断可能是“待查/？”等未确认状态。
-
-### 2.7 AI 问诊 AIConsultation（缺失主实体）
+### 2.5 AI 问诊 AIConsultation
 
 前端现状：
 
-- `PatientConsultationView` 只有页面内存消息；
-- 没有 consultationId，没有状态、开始/结束时间持久化；
-- 报告 `sourceId=CONSULT-<时间戳>` 是伪关联。
+- 页面仍有对话消息，但无 `ai_consultation` 主实体；
+- 没有前端 consultationId、状态、开始/结束时间；
+- 报告 `sourceId` 是 `CONSULT-<时间戳>`；
+- 消息和附件仍在页面内存；
+- 报告已由 `reportsStore.addConsultationReport()` 创建。
 
-建议后端建立：
+现有数据库已有 `ai_consultation` 和 `ai_consultation_message`，但前端尚未使用。后续接入后端时：
 
-| 字段 | 说明 |
-|---|---|
-| id | 问诊记录 ID（报告 sourceId 应引用它） |
-| patient_id | 患者 |
-| topic / chief_complaint | 首条主诉 |
-| status | 进行中/已结束/已取消 |
-| started_at / ended_at | 时间 |
-| report_id | 生成的报告 |
-| created_at / updated_at | 时间 |
+- 每次问诊应先创建 `ai_consultation`；
+- 消息应保存到数据库；
+- 报告 `ai_consultation_id` 应引用真实问诊 ID；
+- 报告生成时读取问诊摘要、建议；
+- 患者历史问诊应可从后端查询。
 
-是否允许一个患者多次问诊、每次生成一份报告：**当前代码允许，但无主记录，待确认**。
-
-### 2.8 问诊消息 ConsultationMessage
+### 2.6 AI 问诊消息
 
 前端字段：
 
-| 字段 | 说明 |
-|---|---|
-| id | 内存 ID |
-| type | `patient` / `main_agent` / `specialist_agent` |
-| agent_id | 智能体 ID（AI 消息） |
-| name | 发送者/智能体名称 |
-| role | 智能体职责 |
-| badge | AI 标记 |
-| content | 内容 |
-| time | 时间（仅 HH:mm） |
-| attachments | 附件数组 |
-| tone | UI 颜色，不应入库 |
+- id、type、agentId、name、role、badge、tone；
+- content、time、attachments。
 
-建议后端：
+前端类型：
 
-- `consultation_id`；
-- `sender_type`：patient / agent / system；
-- `sender_id`；
-- `message_type`；
-- `content`；
-- `visibility`；
-- `created_at`；
-- 附件关联。
+- `patient`
+- `main_agent`
+- `specialist_agent`
 
-### 2.9 MDT 会诊任务 MdtTask
+当前只存在页面内存。后端已有 `ai_consultation_message`，需继续使用，并补充附件关联和可见性。
 
-来源：
+### 2.7 MDT 会诊任务 MdtTask
 
-- 医生端 `mock/doctor/mdtRooms.js`；
-- 共享 Store `stores/mdt.js`；
-- 患者端 `mock/patient/mdtCenter.js`；
-- 历史记录 `mock/doctor/records.js`。
+来源：`stores/mdt.js`；持久化键 `medbuddy:mdt-store-v1`。
 
-实际使用字段：
+主要字段：
 
 | 字段 | 说明 |
 |---|---|
-| id | `MDT-...` 医生任务号；患者种子有 `PMDT-...` 展示 ID |
-| task_id | 业务任务 ID；共享 Store 兼容 `id/taskId` |
-| patient_id | 患者 |
-| topic | 会诊主题 |
-| reason / chief_complaint | 会诊原因/主诉 |
-| purpose | 会诊目的（医生页面） |
-| status（页面） | 待开始/进行中/已完成/已归档 |
-| taskStatus（Store） | scheduled/in_progress/completed/cancelled |
-| stage | 1–5 |
-| participation | invited/accepted/declined/joined/attended/absent |
-| chief_doctor_id / initiator_id | 主诊/发起医生 |
-| doctor_ids / doctors | 参与医生 |
-| scheduled_at / started_at / ended_at | 时间 |
-| invited_at | 邀请时间 |
-| invite_message | 邀请留言 |
-| decline_reason | 患者拒绝原因 |
-| report_id | 统一报告 |
-| report_status | 兼容旧字段 |
-| archived_at / archived_by / archived_version | 归档 |
-| created_at / updated_at | 时间 |
+| id / taskId | 任务 ID |
+| patientId | 患者 |
+| topic | 主题 |
+| chiefComplaint / reason | 主诉/会诊原因 |
+| status / taskStatus | 会诊状态 |
+| participation | 患者参与状态 |
+| chiefDoctorId / doctorIds / doctors | 医生 |
+| scheduledAt / startedAt / endedAt / invitedAt | 时间 |
+| inviteMessage / declineReason | 邀请/拒绝 |
+| reportId / reportStatus | 报告关联 |
+| archivedAt / archivedBy / archivedVersion | 归档 |
+| **feeType** | `free / paid` |
+| **feeAmount** | 当前收费金额 |
+| **feeConfirmedAmount** | 患者确认金额快照 |
+| **feeConfirmedAt** | 患者确认时间 |
+| **feeRevision** | 收费方案调整次数 |
+| collaborationStatus | AI 协作工作流状态 |
+| aiStep / aiRound / aiAnalysis | AI 协作进度 |
+| stage | 阶段兼容字段 |
+| messages / summaries / dispatches / finalOpinions | 医生工作区数据 |
+| createdAt / updatedAt | 时间 |
 
-问题：
-
-- 页面状态中文与 Store 英文任务状态双轨；
-- `已归档` 映射到 Store `completed`，丢失归档状态；
-- 患者种子 `id=PMDT-*`、`taskId=MDT-*` 二义；
-- 医生端新建任务只在内存，刷新后报告可能还在但任务丢失；
-- 医生参与没有接受/拒绝状态，只有患者 participation；
-- `attended/absent` 只在种子中出现，没有真实签到流程。
-
-### 2.10 会诊参与医生 MdtParticipant
-
-前端现状：`task.doctors[]`，每个医生对象含：
-
-- id；
-- name；
-- department；
-- title；
-- tone（UI）。
-
-建议后端：
-
-- task_id；
-- doctor_id；
-- participant_role：initiator / chief / specialist / observer；
-- invitation_status：invited / accepted / declined；
-- joined_at / left_at（如需要）；
-- 是否可发言/可查看内部讨论。
-
-当前没有“被邀请医生接受/拒绝”逻辑，**待确认**是否需要。
-
-### 2.11 会诊讨论消息 MdtMessage
-
-存在两种结构。
-
-#### 页面本地 `task.messages`
-
-| 字段 | 说明 |
-|---|---|
-| id | M-xx / M-AI-xx |
-| type | doctor / main_agent / specialist_agent |
-| doctor_id | 医生消息 |
-| agent_id | AI 消息 |
-| name | 发送者 |
-| department | 科室 |
-| time | HH:mm |
-| content | 内容 |
-| reply_to | 引用消息 |
-| attachments | 附件 |
-| tone | UI |
-
-#### 共享 Store `publicMessages`
-
-| 字段 | 说明 |
-|---|---|
-| id | PUB-xx / MSG-xx |
-| message_id | 页面消息去重键 |
-| task_id | 任务 |
-| sender_id | 发送者 |
-| sender_name | 姓名 |
-| sender_role | doctor / patient / ai |
-| sender_department | 科室 |
-| content | 内容 |
-| message_type | doctor_public / patient_public / ai_internal / ai_public_pending / ai_public |
-| visibility | doctor_public / patient_public / ... |
-| created_at | 时间 |
-
-建议后端统一为一张消息表：
-
-- `mdt_task_id`；
-- `sender_type` / `sender_id`；
-- `message_type`（医生讨论/AI 内部/AI 待确认/AI 公开/患者公开/系统）；
-- `visibility`（医生内部/患者可见/全员）；
-- `content`；
-- `reply_to_message_id`；
-- `created_at`；
-- `deleted_at`（如支持撤回）。
-
-当前两套消息需要按 `messageId` 去重，且医生所有发言默认进入患者公开流，缺少“仅医生内部”的 UI。
-
-### 2.12 患者补充资料 PatientSupplement
-
-来源：`stores/mdt.js`。
-
-| 字段 | 说明 |
-|---|---|
-| id | SUP-... |
-| task_id | 会诊任务 |
-| patient_id | 患者 |
-| symptoms | 症状描述 |
-| change | 病情变化 |
-| attachment_name | 模拟附件名 |
-| created_at | 提交时间 |
-
-建议补充：
-
-- 附件 ID/文件表关联（不要只存文件名）；
-- 提交人（当前患者本人）；
-- 是否已读/医生查看记录（可选）。
-
-### 2.13 AI 智能体 AgentDefinition
-
-前端现状：分散配置。
-
-患者端：
-
-- coordinator、cardio、respiratory、neuro、pharmacy、general。
-
-医生端：
-
-- coordinator + cardio/imaging/respiratory/nephrology/pharmacy。
-
-历史记录中还有：
-
-- 分诊、心血管、用药安全、影像、内分泌、乳腺外科、营养、肾内科、全科、神经。
-
-没有统一 Agent 表、没有模型/提示词配置、没有启用状态。
-
-建议后端：
-
-| 字段 | 说明 |
-|---|---|
-| id / code | 智能体标识 |
-| name | 名称 |
-| agent_type | main / specialist / triage / safety |
-| specialty | 专科 |
-| description | 职责 |
-| prompt_template | 提示词配置（如需要） |
-| model_config | 模型/参数（如需要） |
-| status | 启用/停用 |
-| created_at | 时间 |
-
-**待确认**：毕业设计是否需要可配置智能体，还是固定代码枚举。
-
-### 2.14 智能体运行 AgentRun
-
-前端没有运行记录实体，只有静态展示：
-
-- 主智能体当前任务、调度列表、协作状态；
-- 专科智能体意见、依据、待回答问题；
-- 阶段总结/最终意见模板；
-- 历史会诊时间线与意见置信度。
-
-建议后端：
-
-- task_id / consultation_id；
-- agent_id；
-- stage；
-- status；
-- input_summary；
-- output_content；
-- evidence；
-- confidence；
-- questions；
-- started_at / ended_at；
-- error_message。
-
-**待确认**：是否需要完整记录每次模型调用（审计/可追溯），还是只存最终意见。
-
-### 2.15 附件 Attachment
-
-前端 `utils/attachments.js`：
-
-| 字段 | 说明 |
-|---|---|
-| id | ATT-... |
-| name | 文件名 |
-| size | 字节 |
-| type | MIME |
-| is_image | 是否图片 |
-| url | data URL / object URL（临时） |
-
-限制：
-
-- 10MB 限制；
-- 支持 jpg/jpeg/png/webp/pdf/doc/docx/txt/xls/xlsx；
-- 无真实上传；
-- 患者补充资料只保存 `attachmentName`。
-
-建议后端：
-
-- `id`；
-- `storage_key` / `url`；
-- `original_name`；
-- `mime_type`；
-- `size`；
-- `uploader_id`；
-- `owner_type` / `owner_id`（问诊消息、MDT 消息、补充资料、报告等）；
-- `created_at`；
-- 病毒扫描/访问控制（可选）。
-
-### 2.16 统一报告 Report
-
-前端完整实现：`stores/reports.js`、`mock/reports/seedReports.js`。
-
-| 字段 | 说明 |
-|---|---|
-| report_id | RPT-... |
-| report_type | ai_consultation / mdt_consultation |
-| patient_id | 患者 |
-| doctor_id | 关联医生（AI 报告可为空） |
-| reviewer_id | 当前审核医生 |
-| source_id | AI 问诊记录 ID 或 MDT taskId |
-| title | 标题 |
-| content | 结构化内容 |
-| status | pending_review/reviewing/returned/approved/published |
-| version | 正文版本 |
-| review_comment | 审核意见 |
-| return_reason | 退回原因 |
-| created_at | 创建 |
-| updated_at | 更新 |
-| reviewed_at | 审核时间 |
-| published_at | 签发时间 |
-| history | 操作历史（当前内嵌） |
-
-content：
+AI 协作状态：
 
 ```text
-{
-  summary,
-  sections: [{ key, title, items[] }],
-  advice: [],
-  conclusion,
-  follow_up: []
-}
+idle
+→ pending
+→ analyzing
+→ awaiting_review
+→ confirmed
+→ archived
+awaiting_review → revising → analyzing → awaiting_review
 ```
 
-建议：
+当前数据库已通过 V002 增加 `mdt_consultation` 的收费、邀请、主诉、患者拒绝原因和 AI 协作字段，并在 `mdt_consultation_doctor` 增加医生拒绝原因。后续仍需由后端处理：
 
-- 报告表 + 报告章节表（或 JSON）；
-- 审核历史独立表，不只用 JSON；
-- `report_type + source_id` 唯一约束；
-- AI 报告与 MDT 报告不拆两张表，使用类型区分；
-- 患者可见性只认 `published`。
+- 医生端工作区快照不直接作为数据库表；
+- AI 中间分析 JSON 不单独建表，最终意见继续落在 `mdt_final_opinion`；
+- 最终意见确认与 MDT 报告自动审核的跨表事务。
 
-### 2.17 报告审核记录 ReportReviewAction
+### 2.8 MDT 参与医生
 
-前端 `history[]`：
+前端字段：`task.doctors[]`。
 
-- action；
-- actor_id；
-- actor_name；
-- version；
-- at；
-- comment。
+每个医生：
 
-动作：
+- id、name、department、title、tone。
 
-`created / edited / started_review / approved / returned / resubmitted / published / claimed`。
+后端已有 `mdt_consultation_doctor`，可承载：
 
-建议独立表：
+- 发起医生/参与医生；
+- 参与状态；
+- 邀请/响应/加入时间。
 
-- report_id；
-- action；
-- actor_id；
-- actor_role；
-- version；
-- comment；
-- created_at；
-- 可选 old_status/new_status。
+当前前端医生端参与者状态没有完整独立交互，数据库可用于后续扩展。
 
-审核意见与退回原因可以同时存在报告表当前值 + 历史表完整记录。
+### 2.9 MDT 消息与 ASR
 
-### 2.18 专家入驻申请 ExpertApplication
+来源：`mdtStore.publicMessages`、`mdtStore.rawMessages`、页面 `messages`。
 
-来源：`mock/admin/experts.js`。
+统一展示字段：
 
 | 字段 | 说明 |
 |---|---|
-| id | E-2026-xxx |
-| name | 姓名 |
-| department | 科室 |
-| title | 职称 |
-| organization | 机构 |
-| specialties[] | 擅长 |
-| years | 从业年限 |
-| status | 待审核/已入驻/已驳回 |
-| applied_at | 申请时间 |
-| reviewed_at | 审核时间 |
+| id | 消息 ID |
+| messageId | 页面去重键 |
+| taskId | 会诊任务 |
+| senderId | 发送者 ID |
+| senderName | 发送者姓名 |
+| senderRole | doctor / patient / ai / system |
+| senderDepartment | 科室 |
+| content | 当前文本 |
+| **rawContent** | ASR 原始文本/修正前原文 |
+| **contentOrigin** | `typed` / `asr` / `ai_public` / `corrected` |
+| messageType | doctor_public / patient_public / ai_internal / ai_public / asr / asr_corrected |
+| visibility | 可见范围 |
+| **occurredAt** | 实际发言或语音时间 |
+| createdAt | 入库时间 |
+| agentName | AI 智能体名 |
+| replyTo | 引用（页面） |
 
-缺失：
+要求：
 
-- 资质证书附件；
-- 身份证/执业证号；
-- 审核人、审核意见；
-- 通过后与医生账号/医生目录的关联。
+- 医生文字、AI 实际公开交流、ASR 原始转写都要保留；
+- ASR 原文不能被人为修正覆盖；
+- 修正文本与原始文本可同时读取；
+- 不展示 AI 内部思维链；
+- 发言人、实际发言时间可筛选和搜索。
 
-### 2.19 通知 Notification（未实现）
+当前数据库 `mdt_consultation_message` 已通过 V002 增加 `content_origin / raw_content / occurred_at`；AI 公开消息仍通过 `sender_type` 区分。
 
-前端没有通知实体，只有：
+### 2.10 MDT 最终意见
 
-- 患者通知偏好；
-- 医生通知偏好；
-- 患者首页“未读报告”静态数字；
-- 静态就诊/报告提醒；
-- 管理员通知开关。
+前端工作区字段：
 
-建议后端（**待确认**）：
+- id、taskId、version；
+- status：待医生审核 / 审核中 / 已确认；
+- source；
+- content：病例摘要、专科意见、医生讨论、综合分析、风险、随访；
+- reviewContent：医生审核版本；
+- reviewedBy / reviewedAt / confirmedBy / confirmedAt；
+- 多轮历史版本保留。
 
-- recipient_id / role；
-- type：报告发布、会诊邀请、审核待办、系统告警；
-- title/content；
-- related_type / related_id；
-- read_at；
-- created_at。
+当前前端同时把最终意见保存在 `mdtStore.doctorWorkspace` 及同步回 `mdtStore.tasks`；报告确认后写入统一报告。
 
-### 2.20 审计日志 AuditLog
+现有数据库有：
 
-来源：`mock/admin/auditLogs.js`。
+- `mdt_final_opinion`；
+- `mdt_stage_summary`；
+- `medical_report`。
+
+应继续复用 `mdt_final_opinion`，不新增独立“最终意见历史表”。后续需确认前端最终意见字段与 `mdt_final_opinion` 的映射。
+
+### 2.11 统一报告 Report
+
+来源：`stores/reports.js`；持久化键 `medbuddy:report-store-v3`。
+
+字段：
 
 | 字段 | 说明 |
 |---|---|
-| id | LOG-... |
-| time | 时间 |
-| operator | 操作人名称 |
-| role | 角色 |
-| module | 模块 |
-| action | 动作 |
-| target | 对象 |
-| result | 成功/失败 |
-| ip | IP |
+| reportId | 报告编号 |
+| reportType | `ai_consultation / mdt_consultation` |
+| patientId | 患者 |
+| sourceId | 问诊/MDT 来源 |
+| title | 标题 |
+| department | 推荐科室 |
+| status | `pending_review / reviewing / returned / approved / published` |
+| version | 当前版本 |
+| content | 摘要、章节、建议、结论、随访 |
+| reviewerId | 当前审核医生 |
+| preferredReviewerId | 待关联确认的意向审核医生 |
+| reviewTaskId | 当前审核任务 |
+| **reviewTasks[]** | 审核任务历史 |
+| feeType | `platform / free / paid` |
+| feeAmount | MDT 确认金额 |
+| feeConfirmedAt | MDT 确认时间 |
+| paymentOrderId | 当前订单 |
+| reviewComment | 审核意见 |
+| returnReason | 退回原因 |
+| publishedAt | 开放时间 |
+| history[] | 报告历史动作 |
 
-建议补充：
+报告状态：
 
-- operator_id（当前只有姓名）；
-- target_type/target_id；
-- request_id；
-- detail JSON；
-- user_agent；
-- 不可篡改存储。
+```text
+pending_review → reviewing → approved
+                      └────→ returned → pending_review
+```
 
-### 2.21 角色权限 RolePermission
+`published` 保留为历史兼容状态。
 
-来源：`mock/admin/permissions.js`。
+### 2.12 报告审核任务 ReportReviewTask
 
-结构：
+前端：报告内嵌 `reviewTasks[]`，但概念上是独立任务。
 
-- role：patient/doctor/admin；
-- module：患者档案、病例管理、AI 会诊、会诊报告、会诊记录、用户管理、专家管理、权限配置、审计日志、系统设置；
-- action：查看/新增/编辑/删除/审核。
+字段：
 
-当前不生效，只是前端矩阵。后端建议：
+| 字段 | 说明 |
+|---|---|
+| id | 任务 ID |
+| reportId | 报告 |
+| doctorId | 审核医生 |
+| patientId | 患者 |
+| status | `pending_accept / accepted / rejected / completed / cancelled` |
+| outcome | `approved / returned` |
+| createdAt | 创建时间 |
+| acceptedAt | 接受时间 |
+| completedAt | 完成时间 |
+| closedAt | 关闭时间 |
+| reason | 拒绝/关闭原因 |
+| operator | 操作人 |
 
-- RBAC：role、permission、role_permission；
-- 如需要数据范围：`data_scope`（本人/关联患者/科室/全院）。
+当前数据库已通过 V002 新增 `report_review_task`，保存审核任务、结果和完整历史。
 
-### 2.22 系统设置 SystemSetting
+规则：
 
-来源：`mock/admin/settings.js`。
+- 同一报告同时最多一个活动任务；
+- 更换医生时保留旧任务；
+- 医生拒绝/超时/取消保留历史；
+- 审核完成后任务不删除；
+- AI 报告任务由患者选择审核医生触发；
+- MDT 当前不创建审核任务，报告审核随最终意见确认完成。
 
-分三组：
+### 2.13 支付订单 PaymentOrder
 
-- basic：platform_name、mdt_timeout、report_review_hours、maintenance_mode；
-- notifications：expert_apply、report_overdue、system_alert、weekly_digest；
-- security：login_fail_limit、password_expire_days、force_mfa。
+前端：`stores/billing.js`；持久化键 `medbuddy:billing-store-v1`。
 
-当前不生效。后端建议按 key-value 或分组配置表，带版本/更新人。
+字段：
+
+| 字段 | 说明 |
+|---|---|
+| id / orderNo | 订单 ID/编号 |
+| reportId | 报告 |
+| reportType | AI/MDT |
+| patientId | 患者快照 |
+| reportTitle | 报告标题快照 |
+| amount | 金额快照 |
+| currency | 币种 |
+| status | `pending / paid / closed / refunded` |
+| priceSource | `ai_platform_price / mdt_confirmed_fee` |
+| paymentChannel | 支付渠道 |
+| paymentTradeNo | 交易号 |
+| createdAt / paidAt / closedAt / refundedAt / updatedAt | 时间 |
+
+订单规则：
+
+- 同一报告允许历史订单；
+- 同一报告最多一个待支付或已支付有效订单；
+- 已支付订单不能重复支付；
+- 关闭后可重新下单；
+- 每次创建订单保存独立金额快照；
+- 退款/关闭不改报告审核状态；
+- 免费 MDT 不创建订单。
+
+当前数据库已通过 V002 新增 `payment_order`，保存订单金额快照、状态、支付渠道和交易号。
+
+### 2.14 AI 报告平台价格
+
+前端：`billingStore.aiReportPrice`，默认 `19.90`，持久化在 `medbuddy:billing-store-v1`。
+
+数据库可复用：
+
+- `system_setting`；
+- 建议 key：`ai_report.price`；
+- 值建议使用最小货币单位，避免浮点。
+
+当前数据库已有 `system_setting`，无需新增价格表。
+
+### 2.15 审计日志 AuditLog
+
+前端：`stores/audit.js`；持久化键 `medbuddy:audit-store-v1`。
+
+字段：
+
+- id、time、operator、role、module、action、target、result、ip、detail。
+
+当前数据库已有 `audit_log`，字段可以承载新业务，但前端日志的 `module/action/operator` 字符串需要映射为后端枚举/账号 ID。
+
+### 2.16 系统设置 SystemSetting
+
+前端有：
+
+- 基础设置、通知设置、安全策略；
+- AI 报告价格。
+
+当前数据库已有 `system_setting`。
 
 ---
 
-## 3. 实体关系图（文字版）
+## 3. 实体关系
 
 ```text
 Account 1 ── 1 Patient
 Account 1 ── 1 Doctor
 Organization 1 ── N Department
 Department 1 ── N Doctor
-Patient N ── N Doctor  (DoctorPatientRelation)
-
-Patient 1 ── N Case
-Case 1 ── N CaseMedication
-Case 1 ── N CaseFollowUp
-Patient 1 ── N PatientAllergy / ChronicDisease / MedicalHistory / Surgery
+Patient N ── N Doctor (DoctorPatientRelation)
 
 Patient 1 ── N AIConsultation
 AIConsultation 1 ── N ConsultationMessage
 AIConsultation 1 ── 0..1 Report
 
-Patient 1 ── N MdtTask
-MdtTask N ── N Doctor (MdtParticipant)
-MdtTask 1 ── N MdtMessage
-MdtTask 1 ── N PatientSupplement
-MdtTask 0..1 ── Report (report_type=mdt_consultation, source_id=task_id)
+Patient 1 ── N MdtConsultation
+MdtConsultation N ── N Doctor (MdtParticipant)
+MdtConsultation 1 ── N MdtMessage
+MdtConsultation 1 ── N MdtFinalOpinion
+MdtConsultation 1 ── 0..1 Report
 
 Patient 1 ── N Report
-Doctor 1 ── N Report (reviewer)
-Report 1 ── N ReportReviewAction
-Report 1 ── N Attachment（可选）
+Doctor 1 ── N Report (current reviewer)
+Report 1 ── N ReportReviewTask
+Report 1 ── 0..1 PaymentOrder
 
-Doctor 1 ── N ExpertApplication（申请通过后关联）
-Account 1 ── N AuditLog（操作者）
+UserId/Account 1 ── N AuditLog
 Role N ── N Permission
-Notification N ── 1 Account/Patient/Doctor
-Attachment 多态关联：消息/补充资料/报告/专家资质
+SystemSetting 独立 key-value
 ```
 
 ---
 
-## 4. 数据生命周期与存储现状
+## 4. 当前持久化与数据生命周期
 
-| 数据 | 当前存储 | 刷新后 | 生命周期风险 |
-|---|---|---|---|
-| 登录会话 | localStorage | 保留 | Mock token 无过期 |
-| 认证账号 | localStorage | 保留 | 密码明文 |
-| 患者档案 | localStorage | 保留 | 仅当前患者 |
-| 医患关系 | Pinia 内存 | 丢失 | 申请/邀请状态回退 |
-| AI 问诊消息 | 页面内存 | 丢失 | 无问诊历史 |
-| AI 报告 | localStorage `report-store-v2` | 保留 | 与对话断开 |
-| MDT 任务（种子） | 内存 | 重置种子 | 新任务丢失 |
-| MDT 页面本地工作流 | 页面内存 | 丢失 | 阶段/总结/意见丢失 |
-| MDT 公开消息 | 内存 | 丢失 | 交流丢失 |
-| 患者补充资料 | 内存 | 丢失 | 资料丢失 |
-| 统一报告 | localStorage | 保留 | 任务丢失后可能成孤立报告 |
-| 报告历史 | 报告对象内嵌 | 保留 | 无独立审计 |
-| 医生资料编辑 | 页面 reactive | 丢失 | 不持久 |
-| 管理员用户/专家/权限/设置 | 页面/静态 | 重置 | 无法真实运营 |
-| 审计日志 | 静态 | 重置 | 无真实留痕 |
-| 附件 | data/object URL | 失效 | 无真实文件 |
-
----
-
-## 5. 哪些数据来自 Mock、哪些是推断
-
-### 5.1 直接来自代码（高置信度）
-
-- 账号、患者档案、医生目录、病例、用药、随访；
-- 医患关系；
-- AI 问诊消息与报告；
-- MDT 任务、参与医生、消息、阶段、总结、最终意见；
-- 报告模型、审核状态、历史；
-- 专家申请、管理员用户、权限矩阵、审计日志、系统设置。
-
-### 5.2 需要归一/推断（中置信度）
-
-- 科室、机构：由字符串推断独立实体；
-- 通知：由偏好/未读/告警提示推断；
-- AI 智能体注册表/运行记录：由分散配置和静态面板推断；
-- 文件附件：由临时对象推断文件服务；
-- 报告章节：由 content.sections 推断结构化表；
-- 审核记录：由 history 推断独立表；
-- 医患解除关系、医生参与接受状态：当前没有，需确认。
-
-### 5.3 前端不存在、必须确认（低置信度）
-
-- 是否把“专家”与“医生”统一为同一人员；
-- 是否允许多机构执业；
-- AI 问诊是否需要正式主记录和历史页面；
-- 一个 MDT 任务是否允许多份报告/多次修订；
-- 报告审核人是否可能多人会签；
-- 管理员是否需要会诊任务/报告管理页面；
-- 是否需要通知中心；
-- 是否需要视频录制/会诊纪要；
-- 患者隐私授权是否影响医生/科研查询。
-
----
-
-## 6. Mock 重复、冲突与不合理设计
-
-### 6.1 人员 ID 不统一
-
-| 体系 | ID 示例 | 来源 |
+| 数据 | 当前存储 | 刷新后 |
 |---|---|---|
-| 认证账号 | A1001 | auth |
-| 患者 | P20260001 | patient/doctor/admin |
-| 医生 | D01 | doctor directory/MDT |
-| 管理员用户 | U1001 | admin/users |
-| 专家申请 | E-2026-001 | admin/experts |
+| 认证会话、账号、患者档案 | localStorage | 保留 |
+| 主题、侧边栏 | localStorage | 保留 |
+| 医患关系 | localStorage | 保留 |
+| AI 问诊消息 | 页面内存 | 丢失 |
+| 报告 | localStorage `report-store-v3` | 保留 |
+| 报告审核任务 | 报告对象内 `reviewTasks` | 保留 |
+| 支付订单、价格 | localStorage `billing-store-v1` | 保留 |
+| MDT 任务、收费、消息、最终意见 | localStorage `mdt-store-v1` | 保留 |
+| MDT 医生工作区快照 | localStorage `mdt-store-v1` | 保留 |
+| 审计日志 | localStorage `audit-store-v1` | 保留 |
+| 患者补充资料 | localStorage `mdt-store-v1` | 保留 |
+| 附件 | 页面内存/文件名 | 丢失或失效 |
+| 管理员用户/专家/权限 | 页面本地 Mock | 重置 |
 
-同一个“张明远”同时出现在账号、患者、管理员用户（U1001）中，但没有外键；同一个王医生同时是 D01、A1002、U1002、E-2026-006。
+---
 
-### 6.2 MDT 多套数据源
+## 5. 当前数据库与前端实体的对应
 
-- `mdtRooms.js`：医生任务、消息、医生；
-- `patientMdtCenter.js`：患者任务/标签/报告状态；
-- `records.js`：医生会诊记录；
-- `patients.js.mdtRecords`：患者详情里的会诊摘要；
-- `mdtWorkflow.js` / `mdtFinalOpinions.js`：阶段总结/最终意见；
-- `stores/mdt.js`：运行时任务、公开消息、补充资料。
+当前数据库已通过 V002 达到 27 张表，前端实体与数据库的对应关系如下：
 
-同一 taskId 在不同文件中状态/内容可能不一致。
+1. `report_review_task`：已新增，保存 AI 报告审核任务和完整任务历史；MDT 报告不创建审核任务。
+2. `payment_order`：已新增，保存订单金额快照、支付状态、支付渠道、交易号和活动订单唯一约束。
+3. `mdt_consultation`：已增加 `fee_type / fee_amount / fee_confirmed_amount / fee_confirmed_at / fee_revision / invite_message / chief_complaint / patient_decline_reason / collaboration_status / ai_step / ai_round`。
+4. `mdt_consultation_doctor`：已增加 `decline_reason`，医生拒绝原因不放在 MDT 主表。
+5. `mdt_consultation_message`：已增加 `content_origin / raw_content / occurred_at`，普通文本、ASR 原始转写和人工修正分别保存。
+6. `medical_report`：已增加 `preferred_reviewer_doctor_id / recommended_department_id`，并保留 `reviewer_doctor_id` 表示正式审核医生；报告访问结合审核状态、免费/收费和支付订单判断。
+7. `system_setting`：已有表，可保存 `ai_report.price`；V002 不插入业务数据。
+8. `audit_log`：已有表，继续承载新增业务动作。
+9. `mdt_final_opinion` / `medical_report`：继续复用；MDT 最终意见确认同步完成 MDT 报告自动审核。
+10. AI `aiAnalysis`、医生工作区快照、报告正文版本历史、支付流水尚未单独建表，属于后续扩展边界。
 
-### 6.3 报告旧数据
+---
 
-- `mock/patient/reports.js` 与 `mock/doctor/reports.js` 仍作为统一报告种子依赖；
-- 旧状态“待查看/已查看/待审核/已通过/已驳回”与实际 `pending_review/reviewing/returned/approved/published` 不是一一对应；
-- 历史报告存在没有对应 MDT 任务的记录；
-- 旧 MDT 任务曾关联错误来源报告，已清理。
+## 6. 仍存在的 Mock 重复与设计问题
 
-### 6.4 医生工作台与业务脱节
+1. 认证账号、患者、医生、管理员用户、专家申请 ID 未统一。
+2. AI 问诊前端无主记录，消息和附件刷新丢失。
+3. MDT 医生端 `doctorWorkspace` 与 `mdtStore.tasks` 存在过渡性双轨；已同步，但后续应由后端任务详情统一。
+4. 旧 `mock/doctor/records.js` 仍保留但页面不用。
+5. 报告审核 `reviewTasks` 目前仍内嵌在前端报告对象中；V002 已建 `report_review_task`，后端接入时需由报告对象迁移到独立表。
+6. 报告 `history` 目前内嵌在前端报告中；后端关键审核历史由 `report_review_task` 和 `audit_log` 承载。
+7. 管理员用户/专家/权限仍为本地 Mock，与认证和业务数据未完全联动。
+8. 通知、文件、真实支付、实时视频均未接入。
+9. 医生端 `doctorWorkspace` 中的 `aiAnalysis` 尚未单独落库，后续由后端任务详情或 AI 任务服务处理。
 
-- 病例数、待处理会诊、待审核报告均为硬编码；
-- 与报告 Store 的待审核统计可能不一致；
-- 待办无法跳转。
+---
 
-### 6.5 患者首页与业务脱节
+## 7. V002 落地后的剩余边界
 
-- 未读报告、随访、用药提醒静态；
-- 不读取统一报告/病例；
-- 新注册患者首页空，但预置患者静态内容仍可能被错误复用（当前 `getPatientHomeData` 仅 P01）。
+V002 已完成：
 
-### 6.6 管理员域与业务域脱节
+- 新增 `report_review_task`、`payment_order`；
+- 修改 `mdt_consultation`、`mdt_consultation_doctor`、`mdt_consultation_message`、`medical_report`；
+- 最终数据库为 27 张表；
+- 不修改 V001，不做历史数据回填。
 
-- 用户管理不与认证账号同步；
-- 专家审核不创建医生账号；
-- 权限矩阵不影响路由/Store；
-- 审计日志不由实际操作生成；
-- 系统设置不生效；
-- 无 MDT/报告管理页面。
+仍需后续处理：
 
-### 6.7 状态混杂
+- AI 完整分析 JSON 和医生工作区快照不单独建表，由消息、最终意见和后端任务详情承载；
+- 报告正文版本历史尚未单独建表，`medical_report.version` 只表示当前正文版本；
+- 支付交易流水、真实支付渠道对账尚未实现；
+- 报告审核任务超时、自动流转和通知尚未实现；
+- 通知偏好、外部推送和审计不可变保护仍属于后续能力。
 
-- 任务状态中文/英文两套；
-- 报告状态旧/新两套；
-- 患者参与状态与任务状态分离（设计正确）；
-- “已归档”在共享 Store 被映射为 completed；
-- 患者报告状态“待查看/已查看”是阅读状态，不是审核状态；
-- 医生参与没有状态，患者有 6 种参与状态但 attended/absent 没有实际操作。
-
-### 6.8 文件与附件
-
-- AI 问诊附件只存内存；
-- MDT 医生附件只存页面消息；
-- 患者补充资料只存文件名；
-- 刷新后全部失效；
-- 没有附件与报告的关联。
-
-### 6.9 通知与审计
-
-- 通知只有偏好/静态文案；
-- 审计只有静态列表；
-- 没有真实操作日志、通知投递、已读状态。
+这些边界不影响当前 V002 的 27 表结构；后续扩展需要再增加迁移，不修改已执行的 V002。

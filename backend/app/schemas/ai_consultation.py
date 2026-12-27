@@ -3,11 +3,17 @@
 from __future__ import annotations
 
 from datetime import datetime
+from uuid import UUID
 
 from pydantic import Field, field_validator
 
 from app.schemas.base import CamelModel
-from app.schemas.enums import MessageContentType, MessageSenderType
+from app.schemas.enums import (
+    ConsultationStatus,
+    MessageContentType,
+    MessageSenderType,
+    RiskLevel,
+)
 
 DEFAULT_CONSULTATION_TITLE = "AI 智能问诊"
 
@@ -68,3 +74,51 @@ class ConsultationMessage(CamelModel):
     content_type: MessageContentType
     content: str | None = None
     created_at: datetime
+
+
+class AIConsultationRead(CamelModel):
+    """Patient-visible AI consultation summary."""
+
+    id: int = Field(ge=1)
+    consultation_no: str = Field(min_length=1, max_length=32)
+    title: str = Field(min_length=1, max_length=200)
+    chief_complaint: str | None = Field(default=None, max_length=2000)
+    status: ConsultationStatus
+    risk_level: RiskLevel | None = None
+    last_sequence_no: int = Field(ge=0)
+    started_at: datetime
+    ended_at: datetime | None = None
+    created_at: datetime
+    updated_at: datetime
+
+
+class AIConsultationListResponse(CamelModel):
+    """Paginated patient-visible consultation list."""
+
+    items: list[AIConsultationRead]
+    page: int = Field(ge=1)
+    page_size: int = Field(ge=1, le=100)
+    total: int = Field(ge=0)
+
+
+class SendAIConsultationMessageRequest(PatientMessageCreateRequest):
+    """One patient turn with optimistic-concurrency and idempotency tokens."""
+
+    base_sequence_no: int = Field(ge=0)
+    client_message_id: UUID
+
+
+class SendAIConsultationMessageResponse(CamelModel):
+    """The persisted public message pair and current consultation summary."""
+
+    patient_message: ConsultationMessage
+    reply_message: ConsultationMessage
+    consultation: AIConsultationRead
+
+
+class AIConsultationMessagePage(CamelModel):
+    """Cursor page of patient-visible message history."""
+
+    items: list[ConsultationMessage]
+    has_more: bool
+    next_after_sequence_no: int | None = Field(default=None, ge=1)

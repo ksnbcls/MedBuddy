@@ -19,6 +19,7 @@ import MdtFinalOpinionDrawer from '@/components/doctor/MdtFinalOpinionDrawer.vue
 import AttachmentPicker from '@/components/chat/AttachmentPicker.vue'
 import AttachmentCards from '@/components/chat/AttachmentCards.vue'
 import { useMdtStore } from '@/stores/mdt'
+import { MDT_FEE_AMOUNT } from '@/config/medicalFees'
 
 function initialCollaborationStatus(task) {
   if (task.status === '已归档') return 'archived'
@@ -96,12 +97,10 @@ function normalizeRoomTask(task) {
     archivedAt: task.archivedAt ?? '',
     archivedBy: task.archivedBy ?? '',
     archivedVersion: task.archivedVersion ?? null,
-    feeType: task.feeType ?? seed?.feeType ?? 'free',
-    feeAmount: Number(task.feeAmount ?? seed?.feeAmount ?? 0),
-    feeConfirmedAmount:
-      task.feeConfirmedAmount === undefined ? seed?.feeConfirmedAmount ?? null : task.feeConfirmedAmount,
+    feeType: 'paid',
+    feeAmount: MDT_FEE_AMOUNT,
+    feeConfirmedAmount: task.feeConfirmedAt ? MDT_FEE_AMOUNT : null,
     feeConfirmedAt: task.feeConfirmedAt ?? seed?.feeConfirmedAt ?? '',
-    feeRevision: Number(task.feeRevision ?? seed?.feeRevision ?? 0),
     consultationEnded: Boolean(task.consultationEnded),
   }
 }
@@ -442,15 +441,6 @@ const form = reactive({
   scheduledAt: '',
   inviteMessage: '',
   doctorIds: [],
-  feeType: 'free',
-  feeAmount: 0,
-})
-
-const feeAdjustVisible = ref(false)
-const feeAdjustError = ref('')
-const feeAdjustForm = reactive({
-  feeType: 'free',
-  feeAmount: 0,
 })
 
 function openCreate() {
@@ -461,8 +451,6 @@ function openCreate() {
   form.scheduledAt = ''
   form.inviteMessage = ''
   form.doctorIds = []
-  form.feeType = 'free'
-  form.feeAmount = 0
   createError.value = ''
   createVisible.value = true
 }
@@ -497,10 +485,6 @@ function submitCreate() {
     createError.value = '请填写会诊时间'
     return
   }
-  if (form.feeType === 'paid' && (!Number.isFinite(Number(form.feeAmount)) || Number(form.feeAmount) <= 0)) {
-    createError.value = '请填写大于 0 的会诊收费金额'
-    return
-  }
 
   createError.value = ''
   const now = new Date()
@@ -515,12 +499,10 @@ function submitCreate() {
     inviteMessage: form.inviteMessage.trim(),
     doctorIds: form.doctorIds,
     chiefDoctorId: currentDoctorId,
-    feeType: form.feeType,
-    feeAmount: form.feeType === 'paid' ? Number(form.feeAmount) : 0,
     summary,
   })
   if (!createdTask) {
-    createError.value = '会诊创建失败，请检查收费金额'
+    createError.value = '会诊创建失败，请稍后重试'
     return
   }
 
@@ -536,11 +518,10 @@ function submitCreate() {
     summaries: [],
     dispatches: [],
     finalOpinions: [],
-    feeType: createdTask.feeType,
-    feeAmount: createdTask.feeAmount,
+    feeType: 'paid',
+    feeAmount: MDT_FEE_AMOUNT,
     feeConfirmedAmount: null,
     feeConfirmedAt: '',
-    feeRevision: 0,
     collaborationStatus: 'idle',
     aiStep: 0,
     aiRound: 0,
@@ -577,61 +558,7 @@ function submitCreate() {
   })
   activeTaskId.value = roomList.value[0].id
   createVisible.value = false
-  ElMessage.success('会诊已创建，收费方案需患者确认后生效（本地演示数据）')
-}
-
-function openFeeAdjust() {
-  const task = storeTask.value
-  if (!task || !isFinalController.value || ['completed', 'cancelled'].includes(task.taskStatus)) {
-    ElMessage.warning('当前会诊状态不允许调整收费方案')
-    return
-  }
-  feeAdjustForm.feeType = task.feeType ?? 'free'
-  feeAdjustForm.feeAmount = Number(task.feeAmount ?? 0)
-  feeAdjustError.value = ''
-  feeAdjustVisible.value = true
-}
-
-async function submitFeeAdjust() {
-  if (feeAdjustForm.feeType === 'paid' && (!Number.isFinite(Number(feeAdjustForm.feeAmount)) || Number(feeAdjustForm.feeAmount) <= 0)) {
-    feeAdjustError.value = '请填写大于 0 的会诊收费金额'
-    return
-  }
-  const task = storeTask.value
-  if (!task) return
-  if (task.feeConfirmedAt) {
-    try {
-      await ElMessageBox.confirm(
-        '患者已确认当前收费方案。调整后将取消原确认，患者必须重新确认新金额后才能继续参与会诊。',
-        '调整收费方案',
-        {
-          confirmButtonText: '取消原方案并重新发起确认',
-          cancelButtonText: '取消',
-          type: 'warning',
-        },
-      )
-    } catch {
-      return
-    }
-  }
-  const ok = mdtStore.adjustMdtFee(
-    task.id,
-    {
-      feeType: feeAdjustForm.feeType,
-      feeAmount: feeAdjustForm.feeType === 'paid' ? Number(feeAdjustForm.feeAmount) : 0,
-    },
-    { operator: currentDoctor.name, role: '医生' },
-  )
-  if (!ok) {
-    feeAdjustError.value = '收费方案未变化或当前状态不允许调整'
-    return
-  }
-  activeTask.value.feeType = task.feeType
-  activeTask.value.feeAmount = task.feeAmount
-  activeTask.value.feeConfirmedAmount = null
-  activeTask.value.feeConfirmedAt = ''
-  feeAdjustVisible.value = false
-  ElMessage.success('已取消原收费确认，请等待患者重新确认新方案')
+  ElMessage.success(`会诊已创建，收费固定为 ¥${MDT_FEE_AMOUNT.toFixed(2)}，需患者确认后生效`)
 }
 
 function buildMdtReportDraft(task) {
@@ -1286,37 +1213,23 @@ onBeforeUnmount(clearAllAiTimers)
       <section v-if="storeTask" class="mb-panel mdt-info__card">
         <header class="ai-card__head">
           <h2 class="mdt-info__title">会诊收费方案</h2>
-          <el-tag
-            :type="storeTask.feeType === 'paid' ? 'warning' : 'success'"
-            size="small"
-            effect="plain"
-            round
-          >
-            {{ storeTask.feeType === 'paid' ? `收费 ¥${Number(storeTask.feeAmount || 0).toFixed(2)}` : '免费' }}
+          <el-tag type="warning" size="small" effect="plain" round>
+            固定收费 ¥{{ MDT_FEE_AMOUNT.toFixed(2) }}
           </el-tag>
         </header>
         <p class="mdt-info__text">
+          <span class="mdt-info__label">收费说明：</span>平台统一设定，医生不可调整。
+        </p>
+        <p class="mdt-info__text">
           <span class="mdt-info__label">患者确认：</span>
-          {{ storeTask.feeConfirmedAt ? '已确认收费方案' : '尚未确认，患者需明确确认后才能开始会诊' }}
+          {{ storeTask.feeConfirmedAt ? '已确认会诊收费' : '尚未确认，患者需明确确认后才能开始会诊' }}
         </p>
         <p v-if="storeTask.feeConfirmedAt" class="mdt-info__text">
           <span class="mdt-info__label">确认时间：</span>{{ storeTask.feeConfirmedAt }}
         </p>
         <p v-if="storeTask.feeConfirmedAt" class="mdt-info__text">
-          <span class="mdt-info__label">确认金额：</span>¥{{ Number(storeTask.feeConfirmedAmount || 0).toFixed(2) }}
+          <span class="mdt-info__label">确认金额：</span>¥{{ MDT_FEE_AMOUNT.toFixed(2) }}
         </p>
-        <p v-if="storeTask.feeRevision" class="mdt-info__text mdt-info__text--muted">
-          收费方案已调整 {{ storeTask.feeRevision }} 次，当前等待患者重新确认。
-        </p>
-        <el-button
-          v-if="isFinalController && !['completed', 'cancelled'].includes(storeTask.taskStatus)"
-          size="small"
-          type="primary"
-          plain
-          @click="openFeeAdjust"
-        >
-          调整收费方案
-        </el-button>
       </section>
 
       <section class="mb-panel mdt-info__card">
@@ -1558,25 +1471,9 @@ onBeforeUnmount(clearAllAiTimers)
           <el-input v-model="form.scheduledAt" placeholder="例如：2026-12-20 15:00" maxlength="30" />
         </label>
 
-        <label class="create-field">
-          <span class="create-field__label">收费方式</span>
-          <el-select v-model="form.feeType">
-            <el-option label="免费会诊（不生成支付订单）" value="free" />
-            <el-option label="收费会诊（患者需确认金额）" value="paid" />
-          </el-select>
-        </label>
-
-        <label v-if="form.feeType === 'paid'" class="create-field">
-          <span class="create-field__label">会诊收费金额（元）</span>
-          <el-input-number
-            v-model="form.feeAmount"
-            :min="1"
-            :max="100000"
-            :precision="2"
-            :step="10"
-            controls-position="right"
-          />
-        </label>
+        <p class="create-fee-note">
+          会诊收费固定为 ¥{{ MDT_FEE_AMOUNT.toFixed(2) }}，创建后需患者确认，医生不可调整。
+        </p>
 
         <label class="create-field">
           <span class="create-field__label">给患者的邀请留言</span>
@@ -1607,47 +1504,6 @@ onBeforeUnmount(clearAllAiTimers)
       <template #footer>
         <el-button @click="createVisible = false">取消</el-button>
         <el-button type="primary" @click="submitCreate">确认发起</el-button>
-      </template>
-    </el-dialog>
-
-    <el-dialog
-      v-model="feeAdjustVisible"
-      title="调整会诊收费方案"
-      width="500px"
-      :append-to-body="false"
-    >
-      <div class="create-form">
-        <el-alert
-          v-if="storeTask?.feeConfirmedAt"
-          type="warning"
-          :closable="false"
-          show-icon
-          title="患者已确认当前收费方案"
-          description="调整后将取消原确认，患者需要重新确认新金额；已生成的支付订单金额不会改变。"
-        />
-        <label class="create-field">
-          <span class="create-field__label">收费方式</span>
-          <el-select v-model="feeAdjustForm.feeType">
-            <el-option label="免费会诊" value="free" />
-            <el-option label="收费会诊" value="paid" />
-          </el-select>
-        </label>
-        <label v-if="feeAdjustForm.feeType === 'paid'" class="create-field">
-          <span class="create-field__label">会诊收费金额（元）</span>
-          <el-input-number
-            v-model="feeAdjustForm.feeAmount"
-            :min="1"
-            :max="100000"
-            :precision="2"
-            :step="10"
-            controls-position="right"
-          />
-        </label>
-        <p v-if="feeAdjustError" class="create-error">{{ feeAdjustError }}</p>
-      </div>
-      <template #footer>
-        <el-button @click="feeAdjustVisible = false">取消</el-button>
-        <el-button type="primary" @click="submitFeeAdjust">确认调整并重新确认</el-button>
       </template>
     </el-dialog>
   </section>
@@ -2758,6 +2614,16 @@ onBeforeUnmount(clearAllAiTimers)
   margin: 0;
   font-size: 12px;
   color: var(--el-color-danger);
+}
+
+.create-fee-note {
+  margin: 0;
+  padding: 10px 12px;
+  font-size: 12px;
+  line-height: 1.6;
+  color: var(--mb-text-secondary);
+  background-color: var(--mb-surface-muted);
+  border-radius: var(--mb-radius-control);
 }
 
 .comm-head {

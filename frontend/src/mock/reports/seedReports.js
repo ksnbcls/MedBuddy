@@ -6,6 +6,7 @@
 
 import { reports as doctorReports } from '@/mock/doctor/reports'
 import { patientReports } from '@/mock/patient/reports'
+import { MDT_FEE_AMOUNT } from '@/config/medicalFees'
 
 const now = '2026-12-11 09:00'
 
@@ -83,6 +84,7 @@ const aiReports = patientReports
       reviewComment: item.doctorOpinion || '',
       returnReason: '',
       createdAt: `${item.date} 09:00`,
+      consultationStartedAt: `${item.date} 09:00`,
       updatedAt: `${item.date} 09:00`,
       reviewedAt: hasDoctorOpinion ? `${item.date} 10:00` : null,
       publishedAt: status === 'published' ? `${item.date} 11:00` : null,
@@ -106,11 +108,6 @@ const doctorMdtReports = doctorReports.map((item) => {
   }
   const status = statusMap[item.status] ?? 'pending_review'
   const reviewerId = 'D01'
-  const paidFees = {
-    'CR-20261206-01': 199,
-    'CR-20261205-02': 99,
-  }
-  const feeAmount = paidFees[item.id] ?? 0
   return {
     reportId: `RPT-MDT-${item.mdtId}`,
     reportType: 'mdt_consultation',
@@ -148,8 +145,8 @@ const doctorMdtReports = doctorReports.map((item) => {
     priority: item.priority,
     department: item.department,
     participants: [...item.participants],
-    feeType: feeAmount > 0 ? 'paid' : 'free',
-    feeAmount,
+    feeType: 'paid',
+    feeAmount: MDT_FEE_AMOUNT,
     feeConfirmedAt: item.submittedAt,
     reviewTasks: [],
   }
@@ -185,8 +182,8 @@ const patientOnlyMdt = patientReports
     priority: '中',
     department: '心血管内科',
     participants: [...item.participants],
-    feeType: item.id === 'PR-20261207-04' ? 'paid' : 'free',
-    feeAmount: item.id === 'PR-20261207-04' ? 199 : 0,
+    feeType: 'paid',
+    feeAmount: MDT_FEE_AMOUNT,
     feeConfirmedAt: item.reviewedAt,
     reviewTasks: [],
   }))

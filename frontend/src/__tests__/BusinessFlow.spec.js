@@ -100,11 +100,11 @@ describe('三端核心业务流程', () => {
     expect(report.reviewTasks[1].doctorId).toBe('D05')
   })
 
-  it('MDT：收费确认、调价重新确认、最终意见自动审核、支付解锁', () => {
+  it('MDT：收费固定 88 元，患者确认后自动审核并支付解锁', () => {
     const { reports, billing, mdt } = stores()
     const task = mdt.createTask({
       patientId: 'P20260001',
-      topic: '收费会诊',
+      topic: '固定收费会诊',
       reason: '评估',
       scheduledAt: '2026-12-20 15:00',
       doctorIds: ['D02'],
@@ -113,14 +113,14 @@ describe('三端核心业务流程', () => {
       feeAmount: 199,
       summary: '主诉',
     })
-    mdt.acceptInvitation(task.id)
-    expect(mdt.getTask(task.id).feeConfirmedAmount).toBe(199)
+    expect(task.feeType).toBe('paid')
+    expect(task.feeAmount).toBe(88)
 
-    mdt.adjustMdtFee(task.id, { feeType: 'paid', feeAmount: 299 }, { operator: '王医生' })
-    expect(mdt.getTask(task.id).feeConfirmedAt).toBe('')
-    expect(mdt.beginCollaboration(task.id)).toBe(false)
+    mdt.acceptInvitation(task.id)
+    expect(mdt.getTask(task.id).feeConfirmedAmount).toBe(88)
+
     expect(mdt.confirmFee(task.id, 'P20260001')).toBe(true)
-    expect(mdt.getTask(task.id).feeConfirmedAmount).toBe(299)
+    expect(mdt.getTask(task.id).feeConfirmedAmount).toBe(88)
 
     mdt.beginCollaboration(task.id)
     mdt.startAiCollaboration(task.id)
@@ -129,19 +129,20 @@ describe('三端核心业务流程', () => {
     const report = reports.getReportBySource('mdt_consultation', task.taskId)
     expect(report.status).toBe('approved')
     expect(report.reviewTasks).toHaveLength(0)
+    expect(report.feeAmount).toBe(88)
     const order = billing.getLatestOrderForReport(report.reportId)
-    expect(order.amount).toBe(299)
+    expect(order.amount).toBe(88)
     expect(billing.canViewReport(report, 'P20260001')).toBe(false)
     billing.payOrder(order.id)
     reports.markReportAccessGranted(report.reportId, order.paidAt, { actorName: '患者' })
     expect(billing.canViewReport(report, 'P20260001')).toBe(true)
   })
 
-  it('MDT：免费会诊不生成订单，自动审核后直接开放', () => {
+  it('MDT：忽略调用方传入的免费或自定义金额，始终生成 88 元订单', () => {
     const { reports, billing, mdt } = stores()
     const task = mdt.createTask({
       patientId: 'P20260001',
-      topic: '免费会诊',
+      topic: '固定收费会诊二',
       reason: '评估',
       scheduledAt: '2026-12-21 15:00',
       doctorIds: ['D02'],
@@ -150,14 +151,19 @@ describe('三端核心业务流程', () => {
       feeAmount: 0,
       summary: '主诉',
     })
+    expect(task.feeType).toBe('paid')
+    expect(task.feeAmount).toBe(88)
+
     mdt.acceptInvitation(task.id)
     mdt.beginCollaboration(task.id)
     mdt.startAiCollaboration(task.id)
     mdt.finishAiCollaboration(task.id)
     expect(mdt.confirmCollaboration(task.id)).toBe(true)
     const report = reports.getReportBySource('mdt_consultation', task.taskId)
-    expect(billing.getLatestOrderForReport(report.reportId)).toBeNull()
-    expect(billing.canViewReport(report, 'P20260001')).toBe(true)
+    const order = billing.getLatestOrderForReport(report.reportId)
+    expect(order.amount).toBe(88)
+    expect(order.status).toBe('pending')
+    expect(billing.canViewReport(report, 'P20260001')).toBe(false)
   })
 
   it('ASR 原始转写与人工修正文本同时保留', () => {

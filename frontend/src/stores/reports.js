@@ -4,6 +4,7 @@ import { seedReports } from '@/mock/reports/seedReports'
 import { useDoctorRelationsStore } from './doctorRelations'
 import { useBillingStore } from './billing'
 import { useAuditStore } from './audit'
+import { MDT_FEE_AMOUNT } from '@/config/medicalFees'
 
 export const REPORT_STORE_KEY = 'medbuddy:report-store-v3'
 
@@ -64,13 +65,7 @@ function seedReviewTasks(report) {
 }
 
 function hydrateReport(item) {
-  const feeType =
-    item.feeType ??
-    (item.reportType === 'ai_consultation'
-      ? 'platform'
-      : Number(item.feeAmount) > 0
-        ? 'paid'
-        : 'free')
+  const isMdt = item.reportType === 'mdt_consultation'
   const reviewTasks =
     item.reviewTasks?.length > 0
       ? item.reviewTasks.map((task) => ({ ...task }))
@@ -93,9 +88,13 @@ function hydrateReport(item) {
     reviewTaskId: item.reviewTaskId ?? activeTask?.id ?? '',
     reviewTasks,
     department: item.department ?? '全科医学科',
-    feeType,
-    feeAmount: Number(item.feeAmount ?? 0),
+    feeType: isMdt ? 'paid' : 'platform',
+    feeAmount: isMdt ? MDT_FEE_AMOUNT : 0,
     feeConfirmedAt: item.feeConfirmedAt ?? '',
+    consultationStartedAt:
+      item.consultationStartedAt ?? (isMdt ? '' : item.createdAt ?? ''),
+    mdtConsultationTime:
+      item.mdtConsultationTime ?? (isMdt ? item.createdAt ?? '' : ''),
     paymentOrderId: item.paymentOrderId ?? '',
     publishedAt: item.publishedAt ?? null,
   }
@@ -130,16 +129,19 @@ export const useReportsStore = defineStore('reports', () => {
       .map((item) => ({
         reportId: item.reportId,
         reportType: item.reportType,
+        sourceId: item.sourceId ?? '',
         title: item.title,
         status: item.status,
         createdAt: item.createdAt,
         updatedAt: item.updatedAt,
+        consultationStartedAt: item.consultationStartedAt ?? '',
+        mdtConsultationTime: item.mdtConsultationTime ?? '',
         reviewerId: item.reviewerId ?? null,
         preferredReviewerId: item.preferredReviewerId ?? null,
         reviewTaskId: item.reviewTaskId ?? '',
         department: item.department ?? '',
-        feeType: item.feeType ?? 'free',
-        feeAmount: Number(item.feeAmount ?? 0),
+        feeType: item.reportType === 'mdt_consultation' ? 'paid' : 'platform',
+        feeAmount: item.reportType === 'mdt_consultation' ? MDT_FEE_AMOUNT : 0,
         feeConfirmedAt: item.feeConfirmedAt ?? '',
         publishedAt: item.publishedAt ?? null,
       }))
@@ -236,12 +238,13 @@ export const useReportsStore = defineStore('reports', () => {
     content = {},
     status = 'pending_review',
     department = '',
-    feeType = null,
-    feeAmount = 0,
     feeConfirmedAt = '',
     preferredReviewerId = null,
+    consultationStartedAt = '',
+    mdtConsultationTime = '',
   }) {
     const now = nowText()
+    const isMdt = reportType === 'mdt_consultation'
     reportSequence += 1
     const report = {
       reportId: `RPT-${reportType === 'ai_consultation' ? 'AI' : 'MDT'}-${Date.now()}-${reportSequence}`,
@@ -254,11 +257,11 @@ export const useReportsStore = defineStore('reports', () => {
       sourceId,
       title,
       department: department || (reportType === 'ai_consultation' ? '全科医学科' : '多学科会诊'),
-      feeType:
-        feeType ??
-        (reportType === 'ai_consultation' ? 'platform' : Number(feeAmount) > 0 ? 'paid' : 'free'),
-      feeAmount: Number(feeAmount ?? 0),
+      feeType: isMdt ? 'paid' : 'platform',
+      feeAmount: isMdt ? MDT_FEE_AMOUNT : 0,
       feeConfirmedAt,
+      consultationStartedAt: isMdt ? '' : consultationStartedAt,
+      mdtConsultationTime: isMdt ? mdtConsultationTime : '',
       reviewTaskId: '',
       reviewTasks: [],
       paymentOrderId: '',
@@ -291,9 +294,8 @@ export const useReportsStore = defineStore('reports', () => {
     reviewerId = null,
     title,
     content,
-    feeType = 'free',
-    feeAmount = 0,
     feeConfirmedAt = '',
+    mdtConsultationTime = '',
   }) {
     if (!taskId || !patientId) return null
     const existing = getReportBySource('mdt_consultation', taskId)
@@ -310,13 +312,19 @@ export const useReportsStore = defineStore('reports', () => {
       sourceId: taskId,
       title,
       content,
-      feeType,
-      feeAmount,
       feeConfirmedAt,
+      mdtConsultationTime,
     })
   }
 
-  function addConsultationReport({ patientId, topic, summary, advice = [], department = '' }) {
+  function addConsultationReport({
+    patientId,
+    topic,
+    summary,
+    advice = [],
+    department = '',
+    consultationStartedAt = '',
+  }) {
     const cleanTopic = String(topic ?? '').trim() || '健康咨询'
     const shortTopic =
       cleanTopic.length > 14 ? `${cleanTopic.slice(0, 14)}…` : cleanTopic
@@ -327,7 +335,7 @@ export const useReportsStore = defineStore('reports', () => {
       sourceId: `CONSULT-${Date.now()}`,
       title: `AI 问诊报告 · ${shortTopic}`,
       department,
-      feeType: 'platform',
+      consultationStartedAt,
       content: {
         summary:
           summary ||
@@ -772,8 +780,6 @@ export const useReportsStore = defineStore('reports', () => {
       doctorId = '',
       actorName = '',
       comment = '',
-      feeType = null,
-      feeAmount = null,
       feeConfirmedAt = '',
     } = {},
   ) {
@@ -781,8 +787,8 @@ export const useReportsStore = defineStore('reports', () => {
     if (!report || report.reportType !== 'mdt_consultation') return null
     const now = nowText()
     if (doctorId) report.reviewerId = doctorId
-    if (feeType) report.feeType = feeType
-    if (feeAmount !== null && feeAmount !== undefined) report.feeAmount = Number(feeAmount)
+    report.feeType = 'paid'
+    report.feeAmount = MDT_FEE_AMOUNT
     if (feeConfirmedAt) report.feeConfirmedAt = feeConfirmedAt
 
     if (!['approved', 'published'].includes(report.status)) {
@@ -804,27 +810,7 @@ export const useReportsStore = defineStore('reports', () => {
       )
     }
 
-    const billingStore = useBillingStore()
-    if (billingStore.isFreeMdtReport(report)) {
-      if (!report.publishedAt) {
-        report.publishedAt = now
-        report.updatedAt = now
-        addHistory(report, 'published', {
-          actorId: doctorId,
-          actorName: actorName || doctorId,
-          comment: '免费 MDT 报告审核确认后直接开放',
-        })
-        pushAudit(
-          '报告审核',
-          '报告发布',
-          `${report.title} · ${report.reportId}`,
-          '免费 MDT 报告审核确认后直接开放。',
-          { actorName: actorName || doctorId, role: '医生' },
-        )
-      }
-    } else {
-      ensurePaymentOrder(report)
-    }
+    ensurePaymentOrder(report)
     return report
   }
 

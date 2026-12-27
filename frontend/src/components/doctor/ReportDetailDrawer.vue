@@ -4,6 +4,7 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 import { patients } from '@/mock/doctor/patients'
 import { useReportsStore } from '@/stores/reports'
 import { useBillingStore } from '@/stores/billing'
+import { MDT_FEE_AMOUNT } from '@/config/medicalFees'
 
 const props = defineProps({
   modelValue: { type: Boolean, default: false },
@@ -341,11 +342,9 @@ function taskStatusLabel(status) {
             <span>支付/开放状态</span>
             <strong>{{ paymentLabel }}</strong>
           </div>
-          <div v-if="report.feeType && report.feeType !== 'platform'" class="info-item">
-            <span>会诊收费方案</span>
-            <strong>
-              {{ report.feeType === 'paid' ? `¥${Number(report.feeAmount || 0).toFixed(2)}` : '免费' }}
-            </strong>
+          <div v-if="report.reportType === 'mdt_consultation'" class="info-item">
+            <span>会诊收费</span>
+            <strong>¥{{ MDT_FEE_AMOUNT.toFixed(2) }}</strong>
           </div>
         </div>
       </section>
@@ -517,7 +516,7 @@ function taskStatusLabel(status) {
           v-else-if="report.reportType === 'mdt_consultation'"
           class="readonly-note"
         >
-          MDT 报告在主治医生确认最终意见时自动完成审核，无需重复审核；免费/收费开放由收费方案与支付订单决定。
+          MDT 报告在主治医生确认最终意见时自动完成审核，无需重复审核；患者支付固定会诊费用后开放。
         </span>
         <span v-else-if="report.status === 'approved'" class="readonly-note">
           审核已通过；AI 报告已生成支付订单，患者支付后开放完整内容。

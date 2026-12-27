@@ -1,6 +1,7 @@
 import { ref, watch } from 'vue'
 import { defineStore } from 'pinia'
 import { useAuditStore } from './audit'
+import { MDT_FEE_AMOUNT } from '@/config/medicalFees'
 
 export const BILLING_STORE_KEY = 'medbuddy:billing-store-v1'
 export const DEFAULT_AI_REPORT_PRICE = 19.9
@@ -111,7 +112,7 @@ function seedOrders() {
       reportType: 'mdt_consultation',
       patientId: 'P20260001',
       reportTitle: '胸闷待查多学科会诊报告',
-      amount: 199,
+      amount: MDT_FEE_AMOUNT,
       currency: 'CNY',
       status: 'paid',
       priceSource: 'mdt_confirmed_fee',
@@ -130,7 +131,7 @@ function seedOrders() {
       reportType: 'mdt_consultation',
       patientId: 'P20260010',
       reportTitle: '慢性肾病合并贫血会诊报告',
-      amount: 199,
+      amount: MDT_FEE_AMOUNT,
       currency: 'CNY',
       status: 'pending',
       priceSource: 'mdt_confirmed_fee',
@@ -149,7 +150,7 @@ function seedOrders() {
       reportType: 'mdt_consultation',
       patientId: 'P20260002',
       reportTitle: '肺结节随访多学科会诊报告',
-      amount: 99,
+      amount: MDT_FEE_AMOUNT,
       currency: 'CNY',
       status: 'refunded',
       priceSource: 'mdt_confirmed_fee',
@@ -172,7 +173,11 @@ export const useBillingStore = defineStore('billing', () => {
       : DEFAULT_AI_REPORT_PRICE,
   )
   const orders = ref(
-    (persisted?.orders ?? seedOrders()).map((item) => ({ ...item })),
+    (persisted?.orders ?? seedOrders()).map((item) => ({
+      ...item,
+      amount:
+        item.reportType === 'mdt_consultation' ? MDT_FEE_AMOUNT : item.amount,
+    })),
   )
   let sequence = orders.value.length
 
@@ -252,26 +257,17 @@ export const useBillingStore = defineStore('billing', () => {
     const existing = getActiveOrderForReport(report.reportId) ?? getLatestOrderForReport(report.reportId)
     if (existing) return existing.amount
     if (report.reportType === 'ai_consultation') return aiReportPrice.value
-    return roundMoney(report.feeAmount)
-  }
-
-  function isFreeMdtReport(report) {
-    return (
-      report?.reportType === 'mdt_consultation' &&
-      (report.feeType !== 'paid' || roundMoney(report.feeAmount) <= 0)
-    )
+    return MDT_FEE_AMOUNT
   }
 
   function paymentStateForReport(report) {
     if (!report) return 'not_created'
-    if (isFreeMdtReport(report)) return 'free'
     const order = getLatestOrderForReport(report.reportId)
     return order?.status ?? 'not_created'
   }
 
   function paymentLabelForReport(report) {
     const state = paymentStateForReport(report)
-    if (state === 'free') return '免费开放'
     if (state === 'paid') return '已支付，已解锁'
     if (state === 'pending') return '待支付'
     if (state === 'closed') return '订单已关闭'
@@ -294,7 +290,10 @@ export const useBillingStore = defineStore('billing', () => {
       return null
     }
 
-    const finalAmount = roundMoney(amount ?? amountForReport(report))
+    const finalAmount =
+      report.reportType === 'mdt_consultation'
+        ? MDT_FEE_AMOUNT
+        : roundMoney(amount ?? amountForReport(report))
     if (!Number.isFinite(finalAmount) || finalAmount <= 0) return null
     const now = nowText()
     const orderNo = nextOrderNo()
@@ -331,7 +330,6 @@ export const useBillingStore = defineStore('billing', () => {
 
   function ensureOrderForReport(report, { forceNew = false, priceSource } = {}) {
     if (!report) return null
-    if (report.reportType === 'mdt_consultation' && isFreeMdtReport(report)) return null
     const active = getActiveOrderForReport(report.reportId)
     if (active) return active
     const latest = getLatestOrderForReport(report.reportId)
@@ -341,7 +339,7 @@ export const useBillingStore = defineStore('billing', () => {
     const amount =
       report.reportType === 'ai_consultation'
         ? aiReportPrice.value
-        : roundMoney(report.feeAmount)
+        : MDT_FEE_AMOUNT
     return createOrder({
       report,
       amount,
@@ -413,10 +411,6 @@ export const useBillingStore = defineStore('billing', () => {
   function canViewReport(report, patientId) {
     if (!report || report.patientId !== patientId) return false
     if (!['approved', 'published'].includes(report.status)) return false
-    if (report.reportType === 'ai_consultation') {
-      return Boolean(getPaidOrderForReport(report.reportId))
-    }
-    if (isFreeMdtReport(report)) return true
     return Boolean(getPaidOrderForReport(report.reportId))
   }
 
@@ -445,7 +439,6 @@ export const useBillingStore = defineStore('billing', () => {
     amountForReport,
     paymentStateForReport,
     paymentLabelForReport,
-    isFreeMdtReport,
     createOrder,
     ensureOrderForReport,
     payOrder,

@@ -36,7 +36,7 @@ describe('Store 持久化兼容', () => {
       doctorIds: ['D02'],
       chiefDoctorId: 'D01',
       feeType: 'paid',
-      feeAmount: 188,
+      feeAmount: 88,
       summary: '主诉摘要',
     })
     expect(stores.mdt.acceptInvitation(task.id)).toBe(true)
@@ -67,8 +67,8 @@ describe('Store 持久化兼容', () => {
     const restored = stores.mdt.getTask(task.id)
     expect(restored).toBeTruthy()
     expect(restored.feeType).toBe('paid')
-    expect(restored.feeAmount).toBe(188)
-    expect(restored.feeConfirmedAmount).toBe(188)
+    expect(restored.feeAmount).toBe(88)
+    expect(restored.feeConfirmedAmount).toBe(88)
     expect(restored.feeConfirmedAt).toBeTruthy()
     expect(restored.finalOpinions[0].id).toBe('FO-PERSIST-1')
     expect(restored.messages[0].content).toBe('持久化消息')

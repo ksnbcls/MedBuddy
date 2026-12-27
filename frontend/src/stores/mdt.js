@@ -4,6 +4,7 @@ import { patientMdtConsultations } from '@/mock/patient/mdtCenter'
 import { mdtTasks } from '@/mock/doctor/mdtRooms'
 import { useReportsStore } from './reports'
 import { useAuditStore } from './audit'
+import { MDT_FEE_AMOUNT } from '@/config/medicalFees'
 
 export const MDT_STORE_KEY = 'medbuddy:mdt-store-v1'
 
@@ -65,9 +66,9 @@ function canonicalFromDoctorTask(task) {
     declineReason: '',
     reportStatus: task.reportStatus ?? 'none',
     reportId: task.reportId ?? '',
-    feeType: 'free',
-    feeAmount: 0,
-    feeConfirmedAmount: 0,
+    feeType: 'paid',
+    feeAmount: MDT_FEE_AMOUNT,
+    feeConfirmedAmount: MDT_FEE_AMOUNT,
     feeConfirmedAt: task.endedAt || task.startedAt,
     feeRevision: 0,
     collaborationStatus: task.status === '已完成' ? 'awaiting_review' : 'idle',
@@ -81,17 +82,7 @@ function canonicalFromDoctorTask(task) {
   }
 }
 
-const patientSeedFees = {
-  'PMDT-20261212-01': { feeType: 'paid', feeAmount: 199 },
-  'PMDT-20261215-01': { feeType: 'free', feeAmount: 0 },
-  'PMDT-20261207-01': { feeType: 'paid', feeAmount: 299 },
-  'PMDT-20261205-01': { feeType: 'free', feeAmount: 0 },
-  'PMDT-20261128-01': { feeType: 'free', feeAmount: 0 },
-  'PMDT-20261213-02': { feeType: 'free', feeAmount: 0 },
-}
-
 const patientSeeds = patientMdtConsultations.map((item) => {
-  const fee = patientSeedFees[item.id] ?? { feeType: 'free', feeAmount: 0 }
   const confirmed = ['accepted', 'joined', 'attended'].includes(item.participation)
   return {
     ...item,
@@ -99,9 +90,9 @@ const patientSeeds = patientMdtConsultations.map((item) => {
     taskStatus: item.status,
     reportId: item.reportId ?? '',
     reportStatus: item.reportStatus ?? 'none',
-    feeType: fee.feeType,
-    feeAmount: fee.feeAmount,
-    feeConfirmedAmount: confirmed ? fee.feeAmount : null,
+    feeType: 'paid',
+    feeAmount: MDT_FEE_AMOUNT,
+    feeConfirmedAmount: confirmed ? MDT_FEE_AMOUNT : null,
     feeConfirmedAt: confirmed ? item.invitedAt ?? item.scheduledAt : '',
     feeRevision: 0,
     collaborationStatus: item.status === 'completed' ? 'awaiting_review' : 'idle',
@@ -304,25 +295,18 @@ patientOnlyRawSeeds.forEach((item) => {
 const seedTasks = [...patientSeeds, ...doctorSeeds]
 
 function normalizeTask(task) {
-  const feeAmount = Number(task.feeAmount ?? 0)
-  const feeType = task.feeType ?? (feeAmount > 0 ? 'paid' : 'free')
   const confirmed =
     Boolean(task.feeConfirmedAt) ||
     ['accepted', 'joined', 'attended'].includes(task.participation)
   return {
     ...task,
-    feeType,
-    feeAmount,
-    feeConfirmedAmount:
-      task.feeConfirmedAmount !== undefined
-        ? task.feeConfirmedAmount
-        : confirmed
-          ? feeAmount
-          : null,
+    feeType: 'paid',
+    feeAmount: MDT_FEE_AMOUNT,
+    feeConfirmedAmount: confirmed ? MDT_FEE_AMOUNT : null,
     feeConfirmedAt:
       task.feeConfirmedAt ??
       (confirmed ? task.invitedAt ?? task.scheduledAt ?? task.createdAt ?? '' : ''),
-    feeRevision: Number(task.feeRevision ?? 0),
+    feeRevision: 0,
     collaborationStatus: task.collaborationStatus ?? 'idle',
     aiStep: Number(task.aiStep ?? 0),
     aiRound: Number(task.aiRound ?? 0),
@@ -383,10 +367,9 @@ function normalizeWorkspaceTask(task) {
     archivedAt: task.archivedAt ?? '',
     archivedBy: task.archivedBy ?? '',
     archivedVersion: task.archivedVersion ?? null,
-    feeType: task.feeType ?? 'free',
-    feeAmount: Number(task.feeAmount ?? 0),
-    feeConfirmedAmount:
-      task.feeConfirmedAmount === undefined ? null : task.feeConfirmedAmount,
+    feeType: 'paid',
+    feeAmount: MDT_FEE_AMOUNT,
+    feeConfirmedAmount: task.feeConfirmedAt ? MDT_FEE_AMOUNT : null,
     feeConfirmedAt: task.feeConfirmedAt ?? '',
     consultationEnded: Boolean(task.consultationEnded),
     endedAt: task.endedAt ?? '',
@@ -520,16 +503,18 @@ export const useMdtStore = defineStore('mdt', () => {
     const target = getTask(consultationId)
     if (!target || target.participation !== 'invited') return false
     const now = new Date().toISOString().slice(0, 16).replace('T', ' ')
-    target.feeConfirmedAmount = Number(target.feeAmount ?? 0)
+    target.feeType = 'paid'
+    target.feeAmount = MDT_FEE_AMOUNT
+    target.feeConfirmedAmount = MDT_FEE_AMOUNT
     target.feeConfirmedAt = now
     target.updatedAt = now
     useAuditStore().pushLog({
       module: 'MDT 会诊',
-      action: '患者确认收费方案',
+      action: '患者确认会诊收费',
       target: `${target.topic} · ${target.taskId}`,
       operator: '患者',
       role: '患者',
-      detail: `确认${target.feeType === 'paid' ? '收费' : '免费'}方案，金额 ¥${Number(target.feeConfirmedAmount).toFixed(2)}。`,
+      detail: `确认会诊收费，金额 ¥${MDT_FEE_AMOUNT.toFixed(2)}。`,
     })
     return setParticipation(target.id, 'accepted')
   }
@@ -539,43 +524,18 @@ export const useMdtStore = defineStore('mdt', () => {
     if (!target || target.patientId !== patientId) return false
     if (!['scheduled', 'in_progress'].includes(target.taskStatus)) return false
     const now = new Date().toISOString().slice(0, 16).replace('T', ' ')
-    target.feeConfirmedAmount = Number(target.feeAmount ?? 0)
+    target.feeType = 'paid'
+    target.feeAmount = MDT_FEE_AMOUNT
+    target.feeConfirmedAmount = MDT_FEE_AMOUNT
     target.feeConfirmedAt = now
     target.updatedAt = now
     useAuditStore().pushLog({
       module: 'MDT 会诊',
-      action: '患者确认收费方案',
+      action: '患者确认会诊收费',
       target: `${target.topic} · ${target.taskId}`,
       operator: '患者',
       role: '患者',
-      detail: `重新确认收费方案，金额 ¥${Number(target.feeConfirmedAmount).toFixed(2)}。`,
-    })
-    return true
-  }
-
-  function adjustMdtFee(taskId, { feeType, feeAmount }, actor = {}) {
-    const target = getTask(taskId)
-    if (!target || ['completed', 'cancelled'].includes(target.taskStatus)) return false
-    const nextType = feeType === 'paid' ? 'paid' : 'free'
-    const nextAmount = nextType === 'paid' ? Number(feeAmount) : 0
-    if (nextType === 'paid' && (!Number.isFinite(nextAmount) || nextAmount <= 0)) return false
-    if (target.feeConfirmedAt && Number(target.feeAmount) === nextAmount && target.feeType === nextType) {
-      return false
-    }
-    const previous = Number(target.feeAmount ?? 0)
-    target.feeType = nextType
-    target.feeAmount = nextAmount
-    target.feeConfirmedAmount = null
-    target.feeConfirmedAt = ''
-    target.feeRevision = (target.feeRevision ?? 0) + 1
-    target.updatedAt = new Date().toISOString().slice(0, 16).replace('T', ' ')
-    useAuditStore().pushLog({
-      module: 'MDT 会诊',
-      action: '调整收费方案',
-      target: `${target.topic} · ${target.taskId}`,
-      operator: actor.operator ?? '主治医生',
-      role: actor.role ?? '医生',
-      detail: `原金额 ¥${previous.toFixed(2)}，新方案：${nextType === 'paid' ? `收费 ¥${nextAmount.toFixed(2)}` : '免费'}。已清除原确认，需患者重新确认。`,
+      detail: `确认会诊收费，金额 ¥${MDT_FEE_AMOUNT.toFixed(2)}。`,
     })
     return true
   }
@@ -781,11 +741,10 @@ export const useMdtStore = defineStore('mdt', () => {
           reportDraft?.reviewerId || task.initiatorId || task.chiefDoctorId,
         title: reportDraft?.title || fallback.title,
         content: reportDraft?.content || fallback.content,
-        feeType: reportDraft?.feeType ?? task.feeType ?? 'free',
-        feeAmount:
-          reportDraft?.feeAmount ??
-          (task.feeConfirmedAmount ?? task.feeAmount ?? 0),
+        feeType: 'paid',
+        feeAmount: MDT_FEE_AMOUNT,
         feeConfirmedAt: reportDraft?.feeConfirmedAt ?? task.feeConfirmedAt ?? '',
+        mdtConsultationTime: task.scheduledAt || task.startedAt || '',
       })
     }
 
@@ -851,15 +810,8 @@ export const useMdtStore = defineStore('mdt', () => {
     inviteMessage = '',
     doctorIds = [],
     chiefDoctorId = 'D01',
-    feeType = 'free',
-    feeAmount = 0,
     summary = '',
   }) {
-    const nextFeeType = feeType === 'paid' ? 'paid' : 'free'
-    const nextFeeAmount = nextFeeType === 'paid' ? Number(feeAmount) : 0
-    if (nextFeeType === 'paid' && (!Number.isFinite(nextFeeAmount) || nextFeeAmount <= 0)) {
-      return null
-    }
     const now = new Date()
     const pad = (value) => String(value).padStart(2, '0')
     const date = `${now.getFullYear()}${pad(now.getMonth() + 1)}${pad(now.getDate())}`
@@ -882,8 +834,8 @@ export const useMdtStore = defineStore('mdt', () => {
       declineReason: '',
       reportStatus: 'none',
       reportId: '',
-      feeType: nextFeeType,
-      feeAmount: nextFeeAmount,
+      feeType: 'paid',
+      feeAmount: MDT_FEE_AMOUNT,
       feeConfirmedAmount: null,
       feeConfirmedAt: '',
       feeRevision: 0,
@@ -973,8 +925,6 @@ export const useMdtStore = defineStore('mdt', () => {
       doctorId: task.initiatorId || task.chiefDoctorId || '',
       actorName: reportDraft?.confirmedBy || task.chiefDoctor?.name || '主治医生',
       comment: reportDraft?.reviewComment || '主治医生确认最终综合意见，MDT 正式报告审核完成。',
-      feeType: task.feeType,
-      feeAmount: task.feeConfirmedAmount ?? task.feeAmount,
       feeConfirmedAt: task.feeConfirmedAt,
     })
     task.reportStatus = report.status
@@ -1026,7 +976,6 @@ export const useMdtStore = defineStore('mdt', () => {
     getPatientSupplements,
     exitRoom,
     confirmFee,
-    adjustMdtFee,
     completeTask,
     canEnterRoom,
     beginCollaboration,

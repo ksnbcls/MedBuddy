@@ -24,6 +24,7 @@ const draft = ref('')
 const pendingAttachments = ref([])
 const isReplying = ref(false)
 const ended = ref(false)
+const consultationStartedAt = ref('')
 const messagesRef = ref(null)
 const timers = []
 let messageSeq = 0
@@ -68,6 +69,12 @@ const canEndConsultation = computed(
 function nowTime() {
   const now = new Date()
   return `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`
+}
+
+function nowDateTime() {
+  const now = new Date()
+  const pad = (value) => String(value).padStart(2, '0')
+  return `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())} ${pad(now.getHours())}:${pad(now.getMinutes())}`
 }
 
 function scrollToBottom() {
@@ -148,6 +155,7 @@ function sendMessage(text) {
   const attachments = [...pendingAttachments.value]
   if ((!content && !attachments.length) || isReplying.value || ended.value) return
 
+  if (!consultationStartedAt.value) consultationStartedAt.value = nowDateTime()
   draft.value = ''
   pendingAttachments.value = []
   pushMessage({
@@ -194,6 +202,7 @@ async function endConsultation() {
     summary: finalSummary?.content.replace(/^阶段性小结：/, '') ?? '',
     advice,
     department: consultedAgentsDepartment.value,
+    consultationStartedAt: consultationStartedAt.value,
   })
 
   ended.value = true

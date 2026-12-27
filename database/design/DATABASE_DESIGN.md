@@ -7,7 +7,8 @@
 **字符集：** `utf8mb4`  
 **默认排序规则：** `utf8mb4_unicode_ci`  
 **存储引擎：** InnoDB  
-**当前表数量：** 25 张
+**当前表数量：** 27 张  
+**当前迁移版本：** V002
 
 
 
@@ -37,9 +38,9 @@ MedBuddy 是一个面向患者、医生和管理员的多智能体 AI 问诊助�
 
 项目主要服务三类用户：
 
-1. **患者**：维护健康档案和病例，发起 AI 问诊，与医生建立医患关系，参与 MDT 会诊，查看已审核发布的报告。
-2. **医生**：管理关联患者，发起或参与 MDT 会诊，进行会诊沟通，审核 AI 问诊报告和 MDT 报告，维护个人资料。
-3. **管理员**：管理账号、角色权限、医生专家信息、系统设置，并审计关键管理操作。
+1. **患者**：维护健康档案和病例，发起 AI 问诊，选择审核医生并支付解锁报告，与医生建立医患关系，参与 MDT 会诊并确认收费方案。
+2. **医生**：管理关联患者，发起或参与 MDT 会诊，进行会诊沟通，确认收费方案和最终意见，审核 AI 问诊报告，维护个人资料。
+3. **管理员**：管理账号、角色权限、医生专家信息、系统设置，管理 AI 报告价格和支付订单，并审计关键管理操作。
 
 核心业务链路包括：
 
@@ -49,9 +50,10 @@ MedBuddy 是一个面向患者、医生和管理员的多智能体 AI 问诊助�
 - 患者档案与病例；
 - 医患关系；
 - AI 多智能体问诊；
-- MDT 会诊任务、参与和工作流；
-- MDT 沟通消息；
-- 医疗报告审核发布；
+- MDT 会诊任务、参与、收费确认和 AI 协作；
+- MDT 沟通消息与 ASR 原始对话；
+- 医疗报告审核、审核任务和支付解锁；
+- AI 报告平台定价与支付订单；
 - 文件元数据；
 - 站内通知；
 - 管理员审计；
@@ -65,8 +67,11 @@ MedBuddy 是一个面向患者、医生和管理员的多智能体 AI 问诊助�
 - 保存患者、医生、机构、科室等主数据；
 - 保存患者健康档案、病例、医患关系；
 - 保存 AI 问诊会话和完整消息；
-- 保存 MDT 会诊任务、参与状态、工作流阶段、阶段性总结和最终意见；
-- 保存统一医疗报告及审核发布状态；
+- 保存 MDT 会诊任务、参与状态、工作流阶段、收费确认、AI 协作状态、阶段性总结和最终意见；
+- 保存 MDT 原始对话、ASR 原始转写和人工修正文本；
+- 保存统一医疗报告及审核状态；
+- 保存报告审核任务、审核结果和审核历史；
+- 保存 AI 报告价格来源、支付订单、金额快照和支付状态；
 - 保存附件元数据和外部存储标识；
 - 保存通知、审计和系统运行参数。
 
@@ -82,14 +87,14 @@ MedBuddy 是一个面向患者、医生和管理员的多智能体 AI 问诊助�
 
 1. **完整支撑业务主链路**：患者、医生、管理员从登录到业务闭环所需的数据都能落库。
 2. **保证关键关系完整**：用主键、外键、唯一约束维护实体关系，避免孤儿记录和重复关系。
-3. **支持状态流转**：AI 问诊、MDT 会诊、报告审核、通知阅读等业务通过状态字段和 CHECK 表达。
-4. **兼顾查询性能**：围绕患者时间线、会诊消息、报告列表、通知未读和审计查询建立组合索引。
+3. **支持状态流转**：AI 问诊、MDT 会诊、收费确认、报告审核任务、支付订单、通知阅读等业务通过状态字段和 CHECK 表达。
+4. **兼顾查询性能**：围绕患者时间线、会诊消息、报告列表、审核任务、支付订单、通知未读和审计查询建立组合索引。
 5. **控制复杂度**：在关系模型、JSON 和关联表之间做取舍，不为了理论规范过度拆表。
 6. **适配 MySQL 8.0.16**：使用该版本稳定支持的 JSON、CHECK、生成列、外键和唯一索引。
 
 ## 1.4 数据库设计范围
 
-本数据库覆盖当前 13 个初始化模块：
+本数据库覆盖当前 13 个初始化模块和 V002 增量迁移，共 27 张表：
 
 - 账号与权限；
 - 机构与科室；
@@ -103,12 +108,16 @@ MedBuddy 是一个面向患者、医生和管理员的多智能体 AI 问诊助�
 - 文件资源；
 - 消息通知；
 - 管理员审计；
-- 系统设置。
+- 系统设置；
+- 报告审核任务；
+- AI 报告定价与支付订单；
+- MDT 收费、AI 协作和 ASR 原始消息。
 
 不包含：
 
 - 检查检验、影像、处方等独立医疗业务；
-- 报告版本表和报告审核历史表；
+- 报告正文版本表；
+- 独立支付流水表；
 - 独立专家申请表；
 - 独立 AI 分析运行表；
 - MDT 调度表；
@@ -168,6 +177,7 @@ SQL 文件按业务域拆分，而不是按页面拆分：
 - 机构科室独立，供医生执业关系和病例引用；
 - 医生患者独立，作为所有医疗业务的主体；
 - AI 问诊、MDT、报告分别独立，避免报告表变成所有业务的大杂烩；
+- 报告审核任务、支付订单作为报告审核和访问的增量子模块，通过 V002 独立补充；
 - 通知、审计、系统设置独立，作为平台能力。
 
 模块化的好处：
@@ -232,14 +242,17 @@ JSON 用于以下场景：
 
 医疗业务存在明显生命周期：
 
-- 会诊从待开始到进行中、已完成、已取消；
-- 报告从待审核到审核中、通过或驳回，最后发布；
+- 会诊从待开始到进行中、已完成、已取消，AI 协作状态从 idle 到 confirmed；
+- 报告从待审核到审核中、通过或退回；
+- 报告审核任务从待接受到接受、拒绝、完成或取消；
+- 支付订单从待支付到支付成功、关闭或退款；
+- MDT 收费方案从待患者确认到已确认，医生调价后重新待确认；
 - 通知从已创建到已读、逻辑删除；
 - 医生参与会诊从待接受、已接受、已加入、已参加、缺席。
 
 状态字段使系统能够表达业务阶段，而不是只靠时间或前端推断。
 
-### 会诊整体状态与工作流阶段分开
+### 会诊整体状态、工作流阶段与 AI 协作分开
 
 `mdt_consultation.status`：
 
@@ -256,28 +269,67 @@ JSON 用于以下场景：
 - 4 阶段性总结；
 - 5 综合意见与医生确认。
 
-这两个维度不能混用：
+`mdt_consultation.collaboration_status`：
+
+- 0 idle；
+- 1 pending；
+- 2 analyzing；
+- 3 awaiting_review；
+- 4 revising；
+- 5 confirmed。
+
+归档继续由 `archived_at`、`archived_by`、`archived_version` 表达，不增加 archived 状态值。
+
+这些维度不能混用：
 
 - 会诊可能处于“进行中”且工作流在阶段 3；
 - 会诊可能“已完成”但尚未归档；
-- 会诊可能已归档，归档状态由 `archived_at`、归档人和归档版本表达，而不是把 `status` 改成“已归档”。
+- 会诊可能已归档，归档状态由三个 archived 字段表达，而不是把 `status` 改成“已归档”；
+- AI 协作状态为 `confirmed` 不等于已归档；
+- `stage` 保留为旧工作流阶段字段，AI 协作的展示步骤继续由 `ai_step / ai_round` 补充。
 
-### 报告审核状态与发布时间分开
+### 报告审核状态、审核任务与访问条件分开
 
 `medical_report.review_status` 表达审核状态：
 
 - 0 待审核；
 - 1 审核通过；
-- 2 审核驳回；
+- 2 审核退回/驳回；
 - 3 审核中。
 
-`published_at` 表达发布：
+`report_review_task` 表达审核任务：
 
-- `review_status=1 AND published_at IS NULL`：审核通过待发布；
-- `review_status=1 AND published_at IS NOT NULL`：已发布；
-- `review_status=0/2/3`：不得发布。
+- 0 pending_accept；
+- 1 accepted；
+- 2 rejected；
+- 3 completed；
+- 4 cancelled。
 
-这样不需要额外增加“待发布”“已发布”两个审核状态，也保留了审核通过和正式签发之间的业务间隔。
+`report_review_task.outcome` 仅在 completed 时使用：
+
+- 1 approved；
+- 2 returned。
+
+审核医生字段分开保存：
+
+- `reviewer_doctor_id`：当前正式审核医生；
+- `preferred_reviewer_doctor_id`：患者意向审核医生。
+
+报告审核任务通过 `active_report_id` 生成列和唯一索引，保证同一报告同时最多一个活动任务；历史任务继续保留。
+
+`published_at` 不再作为唯一的开放或访问判断条件，主要用于记录患者首次满足开放条件的时间。当前报告访问规则为：
+
+- AI 问诊报告：审核通过且存在有效 paid 订单；
+- 免费 MDT 报告：审核通过且 `fee_type=0`；
+- 收费 MDT 报告：审核通过且存在有效 paid 订单；
+- 支付成功本身不改变报告审核状态。
+
+`payment_order` 状态独立维护：
+
+- 0 pending；
+- 1 paid；
+- 2 closed；
+- 3 refunded。
 
 ### 为什么使用 CHECK
 
@@ -288,7 +340,15 @@ CHECK 用于保证单行字段的状态组合合法，例如：
 - 已删除必须有 `deleted_at`；
 - 已归档必须有归档人、时间和版本；
 - 待审核报告的审核字段必须为空；
-- 审核通过必须有审核人和审核时间。
+- 审核通过必须有审核人和审核时间；
+- `report_review_task` 的 completed 必须有 `completed_at`、`closed_at` 和 outcome；
+- `report_review_task` 的 rejected/cancelled 只能有 `closed_at`；
+- 支付订单状态必须与支付、关闭、退款时间组合一致；
+- MDT 免费金额必须为 0，收费金额必须大于 0；
+- MDT 确认金额必须与确认时间成对出现，且等于当前 `fee_amount`；
+- 患者拒绝原因必须与 `patient_participation=3` 对应；
+- 医生拒绝原因必须与 `participation_status=2` 对应；
+- ASR 和人工修正消息必须有非空 `raw_content` 且为文本消息。
 
 CHECK 不能替代跨表权限校验，但可以在数据库层拦截大量明显非法的字段组合。
 
@@ -316,7 +376,12 @@ CHECK 不能替代跨表权限校验，但可以在数据库层拦截大量明�
 - 一个 AI 问诊或 MDT 会诊最多一份报告；
 - 同一会诊的阶段总结/最终意见版本号唯一；
 - 同一会诊内消息顺序号唯一；
-- 文件存储标识唯一。
+- 文件存储标识唯一；
+- 同一报告同时最多一个活动审核任务；
+- 同一报告同时最多一笔活动支付订单；
+- 订单编号唯一，支付交易号在非空时唯一。
+
+活动唯一性通过生成列 `active_report_id` + 唯一索引实现：审核任务在 pending_accept/accepted、支付订单在 pending/paid 时生成列等于 `report_id`，其余状态为 NULL；历史任务和历史订单因 NULL 不阻塞唯一索引。审核任务、支付订单和报告审核状态仍由后端事务协同维护。
 
 ### CHECK
 
@@ -331,8 +396,13 @@ CHECK 不能替代跨表权限校验，但可以在数据库层拦截大量明�
 数据库之外的业务一致性由 Spring Boot Service 层完成，例如：
 
 - 创建 MDT 主表和发起医生记录同事务；
-- 结束会诊和生成报告同事务或幂等流程；
-- 报告审核状态和审核记录同事务；
+- MDT 患者收费确认、任务参与状态和确认金额同事务；
+- 医生调价清除确认状态、增加 `fee_revision` 同事务；
+- 最终意见确认、MDT 报告自动审核和免费报告开放同事务；
+- 报告审核通过、审核任务完成和支付订单创建同事务；
+- 报告退回、审核任务完成和报告状态回退同事务；
+- 患者更换审核医生时，旧任务取消和新任务创建同事务；
+- 支付回调幂等更新支付订单；
 - 创建通知与业务事件同事务；
 - 归档和最终意见确认同事务。
 
@@ -367,7 +437,7 @@ CHECK 不能替代跨表权限校验，但可以在数据库层拦截大量明�
 
 # 第三章 数据库模块划分
 
-当前初始化脚本为 `01—13`，共创建 25 张表。`database/migrations/V001_p0_p1_hardening.sql` 是历史迁移脚本，不是独立业务模块。
+当前初始化脚本为 `01—13`，创建 25 张基础表；V002 增量迁移新增 `report_review_task`、`payment_order` 两张表，并修改 4 张现有表，当前数据库共 27 张表。`database/migrations/V001_p0_p1_hardening.sql` 是旧库升级的历史迁移脚本，不是独立业务模块。
 
 | 模块编号 | SQL 文件 | 模块职责 | 包含表 | 主要关联 |
 |---|---|---|---|---|
@@ -379,11 +449,12 @@ CHECK 不能替代跨表权限校验，但可以在数据库层拦截大量明�
 | 06 | `06_ai_consultation.sql` | AI 多智能体问诊会话和消息 | `ai_consultation`、`ai_consultation_message` | 患者、文件、报告 |
 | 07 | `07_mdt_consultation.sql` | MDT 任务、医生参与、阶段总结、最终意见 | `mdt_consultation`、`mdt_consultation_doctor`、`mdt_stage_summary`、`mdt_final_opinion` | 患者、医生、报告、消息 |
 | 08 | `08_mdt_consultation_message.sql` | MDT 沟通消息、可见性和审核 | `mdt_consultation_message` | MDT、医生、患者、文件 |
-| 09 | `09_medical_report.sql` | 统一 AI/MDT 报告、审核、发布 | `medical_report` | AI 问诊、MDT、医生、患者 |
+| 09 | `09_medical_report.sql` | 统一 AI/MDT 报告、审核状态和访问控制 | `medical_report` | AI 问诊、MDT、医生、患者 |
 | 10 | `10_file_resource.sql` | AI/MDT 消息附件元数据 | `file_resource` | AI 消息、MDT 消息 |
 | 11 | `11_message_notification.sql` | 站内通知、已读和逻辑删除 | `message_notification` | 账号及多态业务记录 |
 | 12 | `12_audit_log.sql` | 管理员关键操作审计 | `audit_log` | 账号及多态业务对象 |
 | 13 | `13_system_setting.sql` | 管理员可在线修改的全局运行参数 | `system_setting` | 账号 |
+| V002 | `V002_business_workflow.sql` | 报告审核任务、支付订单、MDT 收费与 AI 协作、ASR 消息、报告意向审核与推荐科室 | 新增 `report_review_task`、`payment_order`；修改 `mdt_consultation`、`mdt_consultation_doctor`、`mdt_consultation_message`、`medical_report` | 报告、医生、科室、MDT、账号 |
 
 模块划分原则：
 
@@ -393,13 +464,14 @@ CHECK 不能替代跨表权限校验，但可以在数据库层拦截大量明�
 - MDT 主表先于 MDT 消息和总结；
 - AI/MDT 先于统一报告；
 - 文件依赖 AI/MDT 消息；
-- 通知、审计、系统设置依赖账号。
+- 通知、审计、系统设置依赖账号；
+- 报告审核任务和支付订单作为报告审核、报告访问的增量能力，通过 V002 迁移补充。
 
 ---
 
 # 第四章 数据库表结构设计
 
-本章按实际模块顺序介绍 25 张表。字段信息以当前初始化 DDL 为依据。  
+本章按实际模块顺序介绍 27 张表。字段信息以 `01—13` 初始化 DDL 和 V002 增量迁移 DDL 为依据。  
 字段“是否为空”中，“否”表示 `NOT NULL`；“是”表示允许 `NULL`。  
 默认值中的 `CURRENT_TIMESTAMP` 表示数据库当前时间。
 
@@ -1073,7 +1145,7 @@ CHECK 不能替代跨表权限校验，但可以在数据库层拦截大量明�
 
 ### 1. 表的用途
 
-保存 MDT 会诊任务、会诊整体状态、患者参与状态、工作流阶段和归档信息。
+保存 MDT 会诊任务、会诊整体状态、患者参与状态、工作流阶段、收费方案、AI 协作状态和归档信息。
 
 ### 2. 字段结构
 
@@ -1095,6 +1167,17 @@ CHECK 不能替代跨表权限校验，但可以在数据库层拦截大量明�
 | `archived_version` | INT UNSIGNED | 是 | NULL | - | 归档采用的最终意见版本 |
 | `created_at` | DATETIME | 否 | CURRENT_TIMESTAMP | - | 创建时间 |
 | `updated_at` | DATETIME | 否 | CURRENT_TIMESTAMP ON UPDATE | - | 更新时间 |
+| `fee_type` | TINYINT UNSIGNED | 否 | 0 | - | 0 免费、1 收费 |
+| `fee_amount` | DECIMAL(10,2) | 否 | 0.00 | - | 当前收费金额 |
+| `fee_confirmed_amount` | DECIMAL(10,2) | 是 | NULL | - | 患者确认金额快照 |
+| `fee_confirmed_at` | DATETIME | 是 | NULL | - | 患者确认收费方案时间 |
+| `fee_revision` | INT UNSIGNED | 否 | 0 | - | 医生调整收费方案次数 |
+| `invite_message` | VARCHAR(500) | 是 | NULL | - | 会诊邀请留言 |
+| `chief_complaint` | TEXT | 是 | NULL | - | 患者主诉/病情摘要 |
+| `patient_decline_reason` | VARCHAR(500) | 是 | NULL | - | 患者拒绝会诊原因，`patient_participation=3` 时填写 |
+| `collaboration_status` | TINYINT UNSIGNED | 否 | 0 | - | 0 idle、1 pending、2 analyzing、3 awaiting_review、4 revising、5 confirmed |
+| `ai_step` | TINYINT UNSIGNED | 否 | 0 | - | AI 协作展示步骤 0–6 |
+| `ai_round` | INT UNSIGNED | 否 | 0 | - | AI 重新讨论轮次 |
 
 ### 3. 主键和索引
 
@@ -1114,13 +1197,25 @@ CHECK 不能替代跨表权限校验，但可以在数据库层拦截大量明�
 - `chk_mdt_consultation_stage`：阶段 1–5；
 - `chk_mdt_consultation_time`：结束时间不早于开始时间；
 - `chk_mdt_consultation_archive_fields`：三个归档字段全空或全非空；
-- `chk_mdt_consultation_archive_state`：归档时 `status=2`、`stage=5`、`archived_version>=1`。
+- `chk_mdt_consultation_archive_state`：归档时 `status=2`、`stage=5`、`archived_version>=1`；
+- `chk_mdt_consultation_fee_type_amount`：免费金额必须为 0，收费金额必须大于 0；
+- `chk_mdt_consultation_fee_confirmed`：确认金额与确认时间成对出现，确认金额等于当前 `fee_amount`，免费确认金额为 0、收费确认金额大于 0；
+- `chk_mdt_consultation_fee_revision`：`fee_revision >= 0`；
+- `chk_mdt_consultation_patient_decline`：`patient_participation=3` 时患者拒绝原因非空，其他状态为空；
+- `chk_mdt_consultation_collaboration_status`：AI 协作状态 0–5；
+- `chk_mdt_consultation_ai_step`：AI 展示步骤 0–6；
+- `chk_mdt_consultation_ai_round`：`ai_round >= 0`。
 
 ### 6. 业务规则
 
 - 发起医生不重复存放在主表，由 `mdt_consultation_doctor.role_type=1` 唯一表达；
 - 患者参与状态与整体状态分离；
-- 归档不是新状态值，而是 `archived_at/archived_by/archived_version` 三个字段；
+- 收费方案由医生确定，免费会诊金额为 0，收费会诊金额大于 0；
+- 患者接受邀请前必须明确确认收费方案，确认金额和确认时间成对保存；
+- 医生调价时清除原确认状态并增加 `fee_revision`，患者必须重新确认；
+- 患者拒绝原因写入主表 `patient_decline_reason`，仅与 `patient_participation=3` 对应；
+- 医生拒绝原因写入 `mdt_consultation_doctor.decline_reason`，不与患者拒绝原因混用；
+- AI 协作状态只使用 0–5，归档由 `archived_at/archived_by/archived_version` 表达，不增加 archived 状态值；
 - 归档版本对应的最终意见存在、已确认等跨表规则由后端事务校验；
 - 归档操作人必须是有效参与医生，由后端权限校验。
 
@@ -1128,7 +1223,7 @@ CHECK 不能替代跨表权限校验，但可以在数据库层拦截大量明�
 
 ### 1. 表的用途
 
-保存 MDT 参与医生、发起医生角色、接受/拒绝/加入/参加/缺席状态。
+保存 MDT 参与医生、发起医生角色、接受/拒绝/加入/参加/缺席状态，以及医生拒绝参与原因。
 
 ### 2. 字段结构
 
@@ -1145,6 +1240,7 @@ CHECK 不能替代跨表权限校验，但可以在数据库层拦截大量明�
 | `initiator_consultation_id` | BIGINT UNSIGNED | 是 | 生成值 | UK | 发起医生唯一性辅助列 |
 | `created_at` | DATETIME | 否 | CURRENT_TIMESTAMP | - | 创建时间 |
 | `updated_at` | DATETIME | 否 | CURRENT_TIMESTAMP ON UPDATE | - | 更新时间 |
+| `decline_reason` | VARCHAR(500) | 是 | NULL | - | 医生拒绝参与原因，`participation_status=2` 时填写 |
 
 ### 3. 主键和索引
 
@@ -1164,7 +1260,8 @@ CHECK 不能替代跨表权限校验，但可以在数据库层拦截大量明�
 - `chk_mdt_doctor_participation`：参与状态 0–5；
 - `chk_mdt_doctor_role_participation`：
   - 发起医生允许 1/3/4/5，不允许 0/2；
-  - 参与医生允许 0–5。
+  - 参与医生允许 0–5；
+- `chk_mdt_doctor_decline_reason`：`participation_status=2` 时拒绝原因非空，其他状态为空。
 
 ### 6. 业务规则
 
@@ -1172,7 +1269,8 @@ CHECK 不能替代跨表权限校验，但可以在数据库层拦截大量明�
 - 同一会诊同一医生只能一条；
 - 生成列保证同一会诊最多一名发起医生；
 - 主表与发起医生关联记录必须同事务创建；
-- 至少一名发起医生由后端创建事务保证，数据库只保证最多一名。
+- 至少一名发起医生由后端创建事务保证，数据库只保证最多一名；
+- 医生拒绝时使用 `participation_status=2` 并填写 `decline_reason`，拒绝原因保存在医生参与记录，不放在 MDT 主表。
 
 ## 4.18 `mdt_stage_summary`：MDT 阶段性总结表
 
@@ -1276,7 +1374,7 @@ CHECK 不能替代跨表权限校验，但可以在数据库层拦截大量明�
 
 ### 1. 表的用途
 
-统一保存 MDT 中医生的公开/内部讨论、患者消息、患者补充资料、AI 主智能体/专业智能体意见和系统消息。
+统一保存 MDT 中医生的公开/内部讨论、患者消息、患者补充资料、AI 主智能体/专业智能体意见、系统消息、ASR 原始转写和人工修正文本。
 
 ### 2. 字段结构
 
@@ -1295,6 +1393,9 @@ CHECK 不能替代跨表权限校验，但可以在数据库层拦截大量明�
 | `content` | TEXT | 是 | NULL | - | 消息文本/说明 |
 | `sequence_no` | INT UNSIGNED | 否 | 无 | UK 组合 | 会诊内顺序 |
 | `created_at` | DATETIME | 否 | CURRENT_TIMESTAMP | - | 创建时间 |
+| `content_origin` | TINYINT UNSIGNED | 否 | 1 | - | 1 人工输入、2 ASR 原始转写、3 人工修正 |
+| `raw_content` | TEXT | 是 | NULL | - | ASR 原始文本或修正前原文 |
+| `occurred_at` | DATETIME | 否 | CURRENT_TIMESTAMP | - | 实际发言时间 |
 
 ### 3. 主键和索引
 
@@ -1321,7 +1422,9 @@ CHECK 不能替代跨表权限校验，但可以在数据库层拦截大量明�
 - `chk_mdt_message_patient_supplement`：补充资料只能患者发送且公开；
 - `chk_mdt_message_patient_visibility`：患者消息只能公开；
 - `chk_mdt_message_system_content`：系统发送者与系统内容类型一致；
-- `chk_mdt_message_review_combination`：AI 内部 review=0；AI 公开 review=1/2/3；医生/患者/系统 review=0。
+- `chk_mdt_message_review_combination`：AI 内部 review=0；AI 公开 review=1/2/3；医生/患者/系统 review=0；
+- `chk_mdt_message_content_origin`：内容来源只允许 1/2/3；
+- `chk_mdt_message_content_origin_raw`：ASR 原始/人工修正必须有非空 `raw_content` 且 `content_type=1`；普通消息 `raw_content` 必须为空。
 
 ### 6. 业务规则
 
@@ -1331,13 +1434,17 @@ CHECK 不能替代跨表权限校验，但可以在数据库层拦截大量明�
 - AI 公开消息必须审核通过才展示给患者；
 - AI 内部消息和医生内部讨论不能返回给患者；
 - 患者补充资料使用 `message_category=2`，不另建表；
-- 图片/文件消息的二进制由 `file_resource` 关联。
+- 图片/文件消息的二进制由 `file_resource` 关联；
+- ASR 原始转写和人工修正使用同一消息表，`content_origin=2/3` 时保留非空 `raw_content`；
+- 人工修正只更新 `content`，不覆盖 `raw_content`；
+- AI 公开消息继续使用 `sender_type=3/4` 区分，不增加第四种 `content_origin`；
+- 普通消息和 AI 公开消息 `content_origin=1`，`raw_content` 为空。
 
 ## 4.21 `medical_report`：医疗报告表
 
 ### 1. 表的用途
 
-统一保存 AI 问诊报告和 MDT 会诊报告，支持审核、驳回、重新提交和发布。
+统一保存 AI 问诊报告和 MDT 会诊报告，支持审核任务分配、审核、退回、重新提交，以及按审核和支付条件开放报告。
 
 ### 2. 字段结构
 
@@ -1347,7 +1454,7 @@ CHECK 不能替代跨表权限校验，但可以在数据库层拦截大量明�
 | `report_no` | VARCHAR(40) | 否 | 无 | UK | 报告编号 |
 | `report_type` | TINYINT UNSIGNED | 否 | 无 | - | 1 AI 报告、2 MDT 报告 |
 | `patient_id` | BIGINT UNSIGNED | 否 | 无 | FK → `patient.id` | 患者 |
-| `reviewer_doctor_id` | BIGINT UNSIGNED | 是 | NULL | FK → `doctor.id` | 审核医生 |
+| `reviewer_doctor_id` | BIGINT UNSIGNED | 是 | NULL | FK → `doctor.id` | 当前正式审核医生 |
 | `ai_consultation_id` | BIGINT UNSIGNED | 是 | NULL | UK，FK → `ai_consultation.id` | AI 来源 |
 | `mdt_consultation_id` | BIGINT UNSIGNED | 是 | NULL | UK，FK → `mdt_consultation.id` | MDT 来源 |
 | `title` | VARCHAR(200) | 否 | 无 | - | 报告标题 |
@@ -1357,23 +1464,28 @@ CHECK 不能替代跨表权限校验，但可以在数据库层拦截大量明�
 | `reviewer_comment` | TEXT | 是 | NULL | - | 审核意见；待审核必须为空 |
 | `review_started_at` | DATETIME | 是 | NULL | - | 审核开始时间 |
 | `reviewed_at` | DATETIME | 是 | NULL | - | 审核完成时间 |
-| `published_at` | DATETIME | 是 | NULL | - | 发布时间 |
+| `published_at` | DATETIME | 是 | NULL | - | 首次满足开放条件的时间（字段名保持 published_at） |
 | `version` | INT UNSIGNED | 否 | 1 | - | 当前正文版本号 |
 | `created_at` | DATETIME | 否 | CURRENT_TIMESTAMP | - | 创建时间 |
 | `updated_at` | DATETIME | 否 | CURRENT_TIMESTAMP ON UPDATE | - | 更新时间 |
+| `preferred_reviewer_doctor_id` | BIGINT UNSIGNED | 是 | NULL | FK → `doctor.id` | 患者意向审核医生 |
+| `recommended_department_id` | BIGINT UNSIGNED | 是 | NULL | FK → `department.id` | AI 报告推荐科室 |
 
 ### 3. 主键和索引
 
 - 主键：`id`；
 - 唯一：`report_no`、`ai_consultation_id`、`mdt_consultation_id`；
-- 普通：`(patient_id, review_status, published_at)`、`(reviewer_doctor_id, review_status)`、`(report_type, review_status, updated_at)`。
+- 普通：`(patient_id, review_status, published_at)`、`(reviewer_doctor_id, review_status)`、`(report_type, review_status, updated_at)`；
+- V002 新增普通索引：`preferred_reviewer_doctor_id`、`recommended_department_id`。
 
 ### 4. 外键关系
 
 - `patient_id → patient.id`，RESTRICT/RESTRICT；
 - `reviewer_doctor_id → doctor.id`，RESTRICT/RESTRICT；
 - `ai_consultation_id → ai_consultation.id`，RESTRICT/RESTRICT；
-- `mdt_consultation_id → mdt_consultation.id`，RESTRICT/RESTRICT。
+- `mdt_consultation_id → mdt_consultation.id`，RESTRICT/RESTRICT；
+- `preferred_reviewer_doctor_id → doctor.id`，RESTRICT/RESTRICT；
+- `recommended_department_id → department.id`，RESTRICT/RESTRICT。
 
 ### 5. CHECK 约束
 
@@ -1383,24 +1495,33 @@ CHECK 不能替代跨表权限校验，但可以在数据库层拦截大量明�
   - MDT 报告必须有 `mdt_consultation_id`，AI 来源为空；
 - `chk_medical_report_review_status`：0/1/2/3；
 - `chk_medical_report_review_fields`：
-  - 0：review_started_at、reviewed_at、published_at、reviewer_comment 为空；reviewer 可为空或已认领；
+  - 0：review_started_at、reviewed_at、published_at、reviewer_comment 为空；reviewer 可为空或已指定，preferred 可为空或已指定；
   - 3：reviewer、review_started_at 非空；reviewed_at、published_at 为空；
   - 1：reviewer、review_started_at、reviewed_at 非空；published_at 可选；
   - 2：reviewer、review_started_at、reviewed_at 非空；published_at 为空；
 - `chk_medical_report_review_time`：审核开始时间不晚于审核完成时间；
 - `chk_medical_report_version`：version ≥1；
-- `chk_medical_report_publish_time`：只有 review_status=1 才允许发布时间，且发布时间不早于审核时间。
+- `chk_medical_report_publish_time`：只有 review_status=1 才允许写入开放时间，且开放时间不早于审核时间。
 
 ### 6. 业务规则
 
 - 同一 AI 问诊或 MDT 会诊只能一份报告；
 - 报告来源患者必须与 `patient_id` 一致，由后端校验；
 - AI/MDT 来源必须已完成，由后端校验；
-- 审核医生必须具有权限，由后端校验；
-- 患者只能查询 `review_status=1 AND published_at IS NOT NULL` 的报告；
+- `reviewer_doctor_id` 表示当前正式审核医生；
+- `preferred_reviewer_doctor_id` 表示患者意向审核医生，允许与正式审核医生同时存在；
+- `recommended_department_id` 用于无关联医生时的推荐科室，不自动建立医患关系；
+- AI 报告通过 `report_review_task` 保存审核任务及历史，MDT 报告不创建审核任务；
+- MDT 报告由最终意见确认自动完成审核；
+- 患者访问完整报告必须同时满足审核条件和支付/免费条件：
+  - AI 报告：`review_status=1` 且存在有效 paid 订单；
+  - 免费 MDT：`review_status=1` 且 `fee_type=0`；
+  - 收费 MDT：`review_status=1` 且存在有效 paid 订单；
+- `published_at` 记录首次满足开放条件的时间，但不再单独作为访问判断条件；
 - 驳回后修改原报告重新提交，不创建新报告；
-- 重新提交时清空审核人、审核意见、开始时间、完成时间、发布时间，状态回 0，版本保留编辑后的值；
-- 没有报告版本表和审核历史表，`version` 只是当前正文版本号。
+- 重新提交时清空审核人、审核意见、开始时间、完成时间、开放时间，状态回 0，版本保留编辑后的值；
+- 支付成功不改变报告 `review_status`；
+- 没有报告正文版本表，`version` 只是当前正文版本号；审核历史由 `report_review_task` 和审计日志承担。
 
 ## 4.22 `file_resource`：文件资源表
 
@@ -1589,6 +1710,7 @@ CHECK 不能替代跨表权限校验，但可以在数据库层拦截大量明�
 - `platform.name`；
 - `mdt.timeout_minutes`；
 - `report.review_hours`；
+- `ai_report.price`；
 - `system.maintenance_mode`；
 - `security.login_fail_limit`；
 - `security.password_expire_days`；
@@ -1600,6 +1722,135 @@ CHECK 不能替代跨表权限校验，但可以在数据库层拦截大量明�
 - 医生/患者个人通知偏好；
 - 主题、侧边栏；
 - 数据库密码、JWT 密钥、AI Key、对象存储密钥等敏感信息。
+
+## 4.26 `report_review_task`：报告审核任务表
+
+### 1. 表的用途
+
+保存 AI 问诊报告的审核任务、审核结果和完整历史；MDT 报告不创建独立审核任务。
+
+### 2. 字段结构
+
+| 字段名 | 数据类型 | 是否为空 | 默认值 | 主键/外键/唯一约束 | 字段说明 |
+|---|---|---|---|---|---|
+| `id` | BIGINT UNSIGNED | 否 | 自增 | PK | 审核任务主键 |
+| `report_id` | BIGINT UNSIGNED | 否 | 无 | FK → `medical_report.id` | 所属报告 |
+| `doctor_id` | BIGINT UNSIGNED | 否 | 无 | FK → `doctor.id` | 审核医生 |
+| `status` | TINYINT UNSIGNED | 否 | 0 | - | 0 pending_accept、1 accepted、2 rejected、3 completed、4 cancelled |
+| `outcome` | TINYINT UNSIGNED | 是 | NULL | - | 1 approved、2 returned，仅 completed 时填写 |
+| `reason` | VARCHAR(500) | 是 | NULL | - | 医生拒绝任务或任务取消原因 |
+| `created_at` | DATETIME | 否 | CURRENT_TIMESTAMP | - | 任务创建时间 |
+| `accepted_at` | DATETIME | 是 | NULL | - | 医生接受任务时间 |
+| `completed_at` | DATETIME | 是 | NULL | - | 审核任务实际完成时间，仅 completed 时填写 |
+| `closed_at` | DATETIME | 是 | NULL | - | 任务关闭时间，completed/rejected/cancelled 时填写 |
+| `active_report_id` | BIGINT UNSIGNED | 是 | 生成值 | UK | 活动任务唯一性辅助列，pending_accept/accepted 时等于 report_id |
+
+### 3. 主键和索引
+
+- 主键：`id`；
+- 唯一：`active_report_id`；
+- 普通：`(report_id, status)`、`(doctor_id, status)`、`(status, created_at)`；
+- `active_report_id` 唯一索引保证同一报告同时最多一个活动任务。
+
+### 4. 外键关系
+
+- `report_id → medical_report.id`，RESTRICT/RESTRICT；
+- `doctor_id → doctor.id`，RESTRICT/RESTRICT。
+
+### 5. CHECK 约束
+
+- `chk_report_review_task_status`：status 只允许 0–4；
+- `chk_report_review_task_outcome`：
+  - completed 时 outcome 非空且只允许 1/2；
+  - 非 completed 时 outcome 必须为空；
+- `chk_report_review_task_times`：
+  - pending_accept：accepted_at、completed_at、closed_at 均为空；
+  - accepted：accepted_at 非空，completed_at、closed_at 为空；
+  - rejected：accepted_at、completed_at 为空，closed_at 非空；
+  - completed：accepted_at、completed_at、closed_at 均非空；
+  - cancelled：completed_at 为空，closed_at 非空，accepted_at 可为空或保留；
+- `chk_report_review_task_time_order`：
+  - completed_at 不晚于 closed_at；
+  - accepted_at 不晚于 completed_at；
+  - cancelled 状态下如有 accepted_at，则 accepted_at 不晚于 closed_at。
+
+### 6. 业务规则
+
+- 只用于 AI 问诊报告；MDT 报告由最终意见确认自动完成审核，不创建本表记录；
+- 同一报告同时最多一个 pending_accept 或 accepted 任务；
+- completed、rejected、cancelled 任务保留历史，不物理删除；
+- 患者更换审核医生时，旧活动任务转为 cancelled，新任务另建；
+- 报告 `reviewer_doctor_id` 表示当前正式审核医生，`preferred_reviewer_doctor_id` 表示意向审核医生；
+- 任务完成时：
+  - approved 对应报告审核通过；
+  - returned 对应报告退回修改；
+- 医生拒绝任务（rejected）不等于报告审核退回（returned）；
+- 审核通过后，AI 报告生成支付订单；退回不生成订单；
+- 不重复保存患者、报告类型和报告标题，通过 `report_id` 关联报告。
+
+## 4.27 `payment_order`：支付订单表
+
+### 1. 表的用途
+
+保存 AI 报告和收费 MDT 报告的支付订单、下单金额快照、支付状态、支付渠道和历史订单。
+
+### 2. 字段结构
+
+| 字段名 | 数据类型 | 是否为空 | 默认值 | 主键/外键/唯一约束 | 字段说明 |
+|---|---|---|---|---|---|
+| `id` | BIGINT UNSIGNED | 否 | 自增 | PK | 订单主键 |
+| `order_no` | VARCHAR(40) | 否 | 无 | UK | 订单编号 |
+| `report_id` | BIGINT UNSIGNED | 否 | 无 | FK → `medical_report.id` | 所属报告 |
+| `amount` | DECIMAL(10,2) | 否 | 无 | - | 下单金额快照 |
+| `currency` | CHAR(3) | 否 | CNY | - | 币种 |
+| `status` | TINYINT UNSIGNED | 否 | 0 | - | 0 pending、1 paid、2 closed、3 refunded |
+| `price_source` | TINYINT UNSIGNED | 否 | 无 | - | 1 AI 平台价格、2 MDT 患者确认金额 |
+| `payment_channel` | VARCHAR(50) | 是 | NULL | - | 支付渠道 |
+| `payment_trade_no` | VARCHAR(100) | 是 | NULL | UK（非空时唯一） | 支付交易号 |
+| `created_at` | DATETIME | 否 | CURRENT_TIMESTAMP | - | 创建时间 |
+| `paid_at` | DATETIME | 是 | NULL | - | 支付时间 |
+| `closed_at` | DATETIME | 是 | NULL | - | 关闭时间 |
+| `refunded_at` | DATETIME | 是 | NULL | - | 退款时间 |
+| `updated_at` | DATETIME | 否 | CURRENT_TIMESTAMP ON UPDATE | - | 更新时间 |
+| `active_report_id` | BIGINT UNSIGNED | 是 | 生成值 | UK | 活动订单唯一性辅助列，pending/paid 时等于 report_id |
+
+### 3. 主键和索引
+
+- 主键：`id`；
+- 唯一：`order_no`；
+- 唯一：`active_report_id`；
+- 唯一：`payment_trade_no`；
+- 普通：`(report_id, status)`、`(status, created_at)`、`paid_at`；
+- `active_report_id` 唯一索引保证同一报告同时最多一笔 pending 或 paid 订单。
+
+### 4. 外键关系
+
+- `report_id → medical_report.id`，RESTRICT/RESTRICT。
+
+### 5. CHECK 约束
+
+- `chk_payment_order_status`：订单状态只允许 0–3；
+- `chk_payment_order_amount`：amount 必须大于 0；
+- `chk_payment_order_price_source`：price_source 只允许 1/2；
+- `chk_payment_order_times`：
+  - pending：paid_at、closed_at、refunded_at 均为空；
+  - paid：paid_at 非空，closed_at、refunded_at 为空；
+  - closed：closed_at 非空，paid_at、refunded_at 为空；
+  - refunded：paid_at、refunded_at 非空，closed_at 为空；
+- `chk_payment_order_time_order`：paid_at 不晚于 refunded_at。
+
+### 6. 业务规则
+
+- 一个报告允许保留多笔历史订单，但同一时间最多一笔 pending 或 paid 订单；
+- 金额为下单时快照，不从报告或 MDT 当前收费动态读取；
+- AI 报告使用平台统一价格，price_source=1；
+- 收费 MDT 使用患者确认金额，price_source=2；
+- 免费 MDT 不创建支付订单；
+- 支付成功不改变报告 `review_status`；
+- 关闭、退款后允许重新创建订单；
+- 关闭/退款不删除医疗报告和历史订单；
+- 不冗余保存患者、报告类型和报告标题，通过 `report_id` 关联报告；
+- 不新增支付流水表。
 
 # 第五章 数据库表之间的关系
 
@@ -1623,6 +1874,11 @@ CHECK 不能替代跨表权限校验，但可以在数据库层拦截大量明�
 - `mdt_consultation` 1 — N `mdt_consultation_message`；
 - `mdt_consultation_message` 1 — N `file_resource`；
 - `ai_consultation_message` 1 — N `file_resource`；
+- `medical_report` 1 — N `report_review_task`；
+- `doctor` 1 — N `report_review_task`；
+- `medical_report` 1 — N `payment_order`；
+- `doctor` 1 — N `medical_report`（意向审核医生）；
+- `department` 1 — N `medical_report`（推荐科室）；
 - `account` 1 — N `message_notification`；
 - `account` 1 — N `audit_log`。
 
@@ -1681,7 +1937,7 @@ erDiagram
 - 医生与机构/科室的多对多关系通过 `doctor_affiliation`；
 - `department` 的自关联只允许两级，具体由触发器和应用层校验。
 
-## 5.3 AI 问诊与医疗报告关系图
+## 5.3 AI 问诊、医疗报告、审核任务与支付订单关系图
 
 ```mermaid
 erDiagram
@@ -1691,6 +1947,11 @@ erDiagram
   ai_consultation ||--o| medical_report : ai_source
   patient ||--o{ medical_report : owns
   doctor ||--o{ medical_report : reviews
+  doctor ||--o{ medical_report : preferred_reviewer
+  department ||--o{ medical_report : recommended_department
+  medical_report ||--o{ report_review_task : has
+  doctor ||--o{ report_review_task : reviews
+  medical_report ||--o{ payment_order : has
 ```
 
 说明：
@@ -1698,7 +1959,11 @@ erDiagram
 - 一个 AI 问诊可以有多条消息；
 - 一个 AI 问诊最多一份报告，由 `ai_consultation_id` 唯一索引保证；
 - 报告患者和来源患者一致性由后端校验；
-- 文件附件通过 `file_resource.ai_consultation_message_id` 关联消息。
+- 文件附件通过 `file_resource.ai_consultation_message_id` 关联消息；
+- 一个报告可以有多条历史审核任务，但活动任务由 `active_report_id` 唯一索引限制为最多一条；
+- 一个报告可以有多笔历史支付订单，但活动订单由 `active_report_id` 唯一索引限制为最多一笔；
+- `preferred_reviewer_doctor_id` 是意向审核医生，`reviewer_doctor_id` 是当前正式审核医生；
+- `recommended_department_id` 用于无关联医生时的推荐科室，不自动建立医患关系。
 
 ## 5.4 MDT 会诊关系图
 
@@ -1725,7 +1990,11 @@ erDiagram
 - `mdt_consultation.archived_version` 逻辑指向 `mdt_final_opinion.version`，不建立外键；
 - 一个 MDT 会诊最多一份报告，由 `mdt_consultation_id` 唯一索引保证；
 - 阶段总结和最终意见都可以有多个版本；
-- 患者和医生消息通过 `sender_type`、`doctor_id`、`patient_id` 和 CHECK 保证身份组合。
+- 患者和医生消息通过 `sender_type`、`doctor_id`、`patient_id` 和 CHECK 保证身份组合；
+- 收费方案、患者确认金额、确认时间和调价次数保存在 `mdt_consultation` 主表，不新增独立收费表；
+- AI 协作状态、步骤和轮次保存在 `mdt_consultation`，最终意见仍使用 `mdt_final_opinion`；
+- MDT 报告由最终意见确认自动完成审核，不创建 `report_review_task`；
+- 收费 MDT 报告确认后创建 `payment_order`，免费 MDT 报告确认后直接开放。
 
 ## 5.5 系统管理关系图
 
@@ -1800,20 +2069,46 @@ erDiagram
 - 谁可以发起；
 - 谁可以处理；
 - 被拒绝后再次申请时更新原记录；
-- `accepted` 后才允许医生访问患者管理数据。
+- `accepted` 后才允许医生访问患者管理数据；
+- 医生接受患者关联或患者接受医生邀请后，可为该患者待审 AI 报告创建 `report_review_task`。MDT 报告不创建审核任务。
 
-## 6.3 AI 问诊流程
+## 6.3 AI 问诊与 AI 报告流程
 
 ```text
 患者发起问诊
 → ai_consultation(status=0)
 → ai_consultation_message 逐条保存
 → 问诊结束(status=1, ended_at)
-→ 创建 medical_report(report_type=1, ai_consultation_id)
-→ 医生开始审核(review_status=3)
-→ 审核通过(review_status=1, reviewed_at)
-→ 发布(published_at)
-→ 患者查询 review_status=1 且 published_at 非空
+→ 创建 medical_report(report_type=1, ai_consultation_id, review_status=0)
+
+患者选择审核医生
+  ├─ 已有 accepted 医患关系
+  │    → medical_report.reviewer_doctor_id 写入
+  │    → 创建 report_review_task(pending_accept)
+  └─ 无 accepted 医患关系
+       → 创建医患关系申请/邀请
+       → medical_report.preferred_reviewer_doctor_id 写入
+       → 医生接受关联后再创建 report_review_task
+
+医生接受审核任务
+→ report_review_task(status=1)
+→ medical_report.review_status=3, review_started_at
+
+审核通过
+→ report_review_task(status=3, outcome=1, completed_at, closed_at)
+→ medical_report.review_status=1, reviewed_at
+→ 创建 payment_order(status=0, amount=平台价格快照)
+
+患者支付
+→ payment_order(status=1, paid_at)
+→ medical_report.published_at = 首次开放时间
+→ 患者查看完整报告
+
+审核退回
+→ report_review_task(status=3, outcome=2, completed_at, closed_at)
+→ medical_report.review_status=2, reviewed_at
+→ 不创建支付订单
+→ 修改后重新提交：medical_report 回 0，创建新的审核任务
 ```
 
 数据库保证：
@@ -1823,52 +2118,72 @@ erDiagram
 - 消息类型合法；
 - 报告来源唯一；
 - 报告审核字段组合合法；
-- 来源、审核医生、患者外键存在。
+- 报告审核任务状态与时间组合合法；
+- 同一报告同时最多一个活动审核任务；
+- 来源、审核医生、患者外键存在；
+- 同一报告同时最多一笔活动支付订单。
 
 后端负责：
 
 - 问诊是否已完成；
 - 报告患者是否与问诊患者一致；
-- 审核医生权限；
-- 审核状态机；
-- 患者可见性；
-- 防止 AI 直接发布。
+- 患者是否与该医生存在 accepted 医患关系；
+- 审核医生权限和任务归属；
+- 审核任务状态机、报告状态机；
+- 审核通过时生成订单、退回时不生成订单；
+- 平台价格读取和订单金额快照；
+- 报告访问权限；
+- 防止 AI 直接审核通过或开放报告。
 
 ## 6.4 MDT 会诊流程
 
 ```text
 医生发起会诊
-→ mdt_consultation(status=0, stage=1)
+→ mdt_consultation(status=0, stage=1, fee_type, fee_amount)
 → mdt_consultation_doctor(role_type=1, participation_status=1)
 → 邀请其他医生
 → mdt_consultation_doctor(role_type=2, participation_status=0)
 → 邀请患者
 → mdt_consultation.patient_participation=1
-→ 医生接受/拒绝 → participation_status=1/2
-→ 患者接受/拒绝 → patient_participation=2/3
+→ 医生接受/拒绝 → participation_status=1/2，拒绝写医生 decline_reason
+→ 患者接受/拒绝 → patient_participation=2/3，患者拒绝写 patient_decline_reason
+→ 患者明确确认收费方案
+   → fee_confirmed_amount = fee_amount
+   → fee_confirmed_at 非空
 → 进入会诊
 → status=1, started_at
 → 保存 mdt_consultation_message
 → 附件写入 file_resource
 → 工作流 stage 1–5
 → 阶段总结 mdt_stage_summary
-→ 最终意见 mdt_final_opinion
-→ 保存医生审核版本(status=1)
-→ 医生确认最终意见(status=2)
-→ 会诊结束(status=2, ended_at)
-→ 生成 medical_report 草稿(report_type=2)
-→ 报告审核/发布
+→ 医生结束会诊，进入 AI 协作
+   → collaboration_status: idle → pending → analyzing
+   → 最终意见 mdt_final_opinion
+   → 医生可保存审核版本，可要求重新讨论
+   → collaboration_status: awaiting_review → revising → analyzing
+→ 医生确认最终意见
+   → mdt_final_opinion.status=2
+   → 生成 MDT 报告
+   → MDT 报告自动完成审核(review_status=1)
+   → 不创建 report_review_task
+   → 会诊完成(status=2, ended_at, stage=5)
+   → 免费：published_at 写入，患者可查看
+   → 收费：创建 payment_order(status=0)，患者支付后开放
 → 最终意见已确认后归档(archived_at/archived_by/archived_version)
 ```
 
 顺序说明：
 
-- 报告草稿在会诊结束时生成并回写；
-- 归档要求最终意见已确认，归档不是报告生成的前置条件；
-- 报告审核发布和会诊归档是两条相关但独立的流程；
+- 收费方案由医生确定，免费会诊金额为 0，收费会诊金额大于 0；
+- 患者必须确认收费方案，未确认不能进入会诊室、不能结束会诊；
+- 医生调价会清空 `fee_confirmed_amount/fee_confirmed_at` 并增加 `fee_revision`，患者必须重新确认；
+- AI 协作状态只使用 0–5，归档由 archived 字段表达；
+- 最终意见确认时生成报告并自动完成 MDT 报告审核，不进入 `report_review_task`；
+- 归档要求最终意见已确认，归档不是报告生成或患者支付的前置条件；
+- 报告自动审核、患者支付开放和会诊归档是相关但独立的流程；
 - 数据库不强制这些顺序，后端事务和状态机负责。
 
-### 七个不同层级的状态
+### 多个不同层级的状态
 
 | 层级 | 字段 | 取值作用 |
 |---|---|---|
@@ -1876,6 +2191,9 @@ erDiagram
 | 工作流阶段 | `mdt_consultation.stage` | 1 病例整理、2 专科分析、3 多方讨论、4 阶段总结、5 综合意见 |
 | 患者参与 | `mdt_consultation.patient_participation` | 0 待邀请、1 已邀请、2 已接受、3 已拒绝、4 已加入、5 已参加、6 缺席 |
 | 医生参与 | `mdt_consultation_doctor.participation_status` | 0 待接受、1 已接受、2 已拒绝、3 已加入、4 已参加、5 缺席 |
+| 收费确认 | `fee_type`、`fee_amount`、`fee_confirmed_amount`、`fee_confirmed_at`、`fee_revision` | 免费/收费、当前金额、患者确认快照和调价次数 |
+| AI 协作 | `mdt_consultation.collaboration_status` | 0 idle、1 pending、2 analyzing、3 awaiting_review、4 revising、5 confirmed |
+| AI 展示进度 | `mdt_consultation.ai_step`、`ai_round` | 展示步骤和重新讨论轮次 |
 | 阶段总结 | `mdt_stage_summary.status` | 0 待医生确认、1 已确认 |
 | 最终意见 | `mdt_final_opinion.status` | 0 待医生审核、1 审核版本已保存、2 已确认 |
 | 归档 | `archived_at`、`archived_by`、`archived_version` | 是否归档及归档版本 |
@@ -1886,42 +2204,93 @@ erDiagram
 - 会诊已完成但未归档；
 - 患者拒绝不自动取消会诊；
 - 医生拒绝不自动取消会诊；
-- 最终意见已确认不等于报告已发布；
-- 归档不等于报告已发布。
+- 最终意见已确认不等于收费 MDT 报告已完成支付；
+- 最终意见已确认会生成 MDT 报告并自动完成审核，但不创建审核任务；
+- 归档不等于报告已支付解锁。
 
 数据库 CHECK 只保证单行状态组合，跨表状态机由后端事务控制。
 
-## 6.5 医疗报告审核流程
+## 6.5 医疗报告审核与开放流程
 
 ```text
-生成报告
-→ review_status=0
-→ 待审核 / 公共队列
-→ 医生认领：reviewer_doctor_id 写入，status 仍为 0
-→ 开始审核：status=3，review_started_at
-→ 审核通过：status=1，reviewed_at
-→ 发布：published_at
-→ 患者可见
+AI 报告生成
+→ review_status=0, reviewer_doctor_id 为空
+→ 患者选择审核医生
 
-或：
+  ├─ 已有关联医生
+  │    → report_review_task(status=0, pending_accept)
+  │    → reviewer_doctor_id 写入
+  └─ 无关联医生
+       → preferred_reviewer_doctor_id 写入
+       → 先建立医患关联
+       → 医生接受后创建 report_review_task
 
-→ 审核驳回：status=2，reviewed_at，published_at 为空
-→ 修改原报告，version+1
-→ 重新提交：status=0，清空审核字段
+医生接受任务
+→ report_review_task(status=1)
+→ report.review_status=3, review_started_at
+
+审核通过
+→ report_review_task(status=3, outcome=1)
+→ report.review_status=1, reviewed_at
+→ payment_order(status=0)
+
+审核退回
+→ report_review_task(status=3, outcome=2)
+→ report.review_status=2, reviewed_at
+→ 不创建支付订单
+
+报告重新提交
+→ report.review_status=0
+→ 清空审核字段
+→ 创建新的 report_review_task
+→ 旧任务保留历史
+
+医生拒绝任务
+→ report_review_task(status=2)
+→ 清除正式审核医生和意向审核医生
+→ report.review_status=0
+
+患者更换审核医生
+→ 旧活动任务 status=4 cancelled
+→ 创建新任务
+→ 旧任务保留历史
+```
+
+MDT 报告流程：
+
+```text
+医生确认最终意见
+→ 生成 medical_report(report_type=2)
+→ report.review_status=1
+→ 写入 reviewer_doctor_id/review_started_at/reviewed_at
+→ 不创建 report_review_task
+→ 免费 MDT：published_at 写入，直接开放
+→ 收费 MDT：创建 payment_order(status=0)
 ```
 
 状态映射：
 
-| 前端状态 | 数据库表达 |
+| 业务状态 | 数据库表达 |
 |---|---|
-| 待审核/公共队列 | `review_status=0 AND reviewer_doctor_id IS NULL` |
-| 已认领待审核 | `review_status=0 AND reviewer_doctor_id IS NOT NULL` |
-| 审核中 | `review_status=3` |
-| 审核通过待签发 | `review_status=1 AND published_at IS NULL` |
-| 已发布 | `review_status=1 AND published_at IS NOT NULL` |
-| 已退回 | `review_status=2` |
+| 待选择审核医生 | `review_status=0`，无活动任务，`reviewer_doctor_id` 为空 |
+| 待关联医生 | `review_status=0`，无活动任务，`preferred_reviewer_doctor_id` 非空 |
+| 等待医生接受任务 | 活动 `report_review_task.status=0` |
+| 医生审核中 | 活动 `report_review_task.status=1`，`review_status=3` |
+| 审核通过 | `review_status=1`，AI 报告对应任务 completed/outcome=approved |
+| 审核退回 | `review_status=2`，任务 completed/outcome=returned |
+| 审核任务被拒绝 | 任务 `status=2`，报告回到待选择状态 |
+| 患者换医生 | 旧任务 `status=4`，新任务保留 |
+| MDT 报告审核完成 | `review_status=1`，无 `report_review_task` |
+| 报告可查看 | 审核通过 + 有效 paid 订单，或免费 MDT 审核通过 |
 
-后端负责状态机；数据库负责禁止非法字段组合。
+说明：
+
+- `reviewer_doctor_id` 是当前正式审核医生，`preferred_reviewer_doctor_id` 是患者意向审核医生；
+- 报告审核任务通过 `active_report_id` 生成列和唯一索引限制同一报告同时最多一个活动任务；
+- 审核任务状态与报告状态由后端事务同步，数据库只校验单行字段组合；
+- 支付状态与审核状态相互独立，支付成功不修改 `review_status`；
+- `published_at` 记录首次开放时间，不能单独作为患者访问判断条件；
+- 报告版本表没有建立，`version` 只是当前正文版本号；完整任务历史由 `report_review_task` 保存。
 
 ## 6.6 文件上传流程
 
@@ -2008,6 +2377,54 @@ erDiagram
 这些由后端权限、应用账号授权和代码规范保证。`audit_log` 没有 `updated_at`，也不设计更新接口。
 
 ---
+
+## 6.9 支付订单与报告开放流程
+
+```text
+AI 报告审核通过
+→ payment_order(status=0, amount=平台价格快照, price_source=1)
+
+收费 MDT 报告审核确认
+→ payment_order(status=0, amount=fee_confirmed_amount, price_source=2)
+
+免费 MDT 报告审核确认
+→ 不创建 payment_order
+→ published_at 写入，直接开放
+
+患者支付
+→ payment_order.status=1, paid_at, payment_trade_no
+→ medical_report.published_at = 首次开放时间
+→ 患者满足访问条件
+
+管理员关闭未支付订单
+→ payment_order.status=2, closed_at
+
+管理员退款已支付订单
+→ payment_order.status=3, refunded_at
+→ 报告和历史订单保留
+→ 患者不再满足完整报告访问条件
+```
+
+数据库保证：
+
+- 订单金额是下单快照；
+- 同一报告可保留多笔不同状态的历史订单，但同一时间最多一笔 pending 或 paid 订单；
+- 订单状态与支付、关闭、退款时间组合合法；
+- 支付成功不修改报告审核状态；
+- 退款或关闭后允许重新创建订单；
+- 免费 MDT 不创建订单。
+
+后端负责：
+
+- 读取 AI 平台价格或 MDT 患者确认金额；
+- 计算价格来源；
+- 防止同一报告重复创建活动订单；
+- 支付回调幂等；
+- 关闭、退款权限和审计；
+- 在返回报告正文前再次校验审核、免费/支付条件；
+- 退款/关闭后拒绝完整报告访问。
+
+数据库不新增支付流水表，当前订单表保存订单金额快照、支付渠道和交易号。
 
 # 第七章 重要字段与状态字典
 
@@ -2099,6 +2516,29 @@ erDiagram
 | `mdt_consultation.stage` | 4 | 阶段性总结 |
 | `mdt_consultation.stage` | 5 | 综合意见与医生确认 |
 
+### AI 协作状态
+
+| 字段 | 编码 | 含义 |
+|---|---|---|
+| `mdt_consultation.collaboration_status` | 0 | idle |
+| `mdt_consultation.collaboration_status` | 1 | pending |
+| `mdt_consultation.collaboration_status` | 2 | analyzing |
+| `mdt_consultation.collaboration_status` | 3 | awaiting_review |
+| `mdt_consultation.collaboration_status` | 4 | revising |
+| `mdt_consultation.collaboration_status` | 5 | confirmed |
+
+归档不占用 `collaboration_status` 值，仍由 `archived_at/archived_by/archived_version` 表达；`ai_step` 记录 0–6 的展示步骤，`ai_round` 记录重新讨论轮次。
+
+### 收费确认
+
+| 字段 | 编码/说明 | 含义 |
+|---|---|---|
+| `mdt_consultation.fee_type` | 0 | 免费 |
+| `mdt_consultation.fee_type` | 1 | 收费 |
+| `mdt_consultation.fee_confirmed_at` | 非空 | 患者已确认收费方案 |
+| `mdt_consultation.fee_confirmed_amount` | 与当前 fee_amount 一致 | 患者确认金额快照 |
+| `mdt_consultation.fee_revision` | 递增整数 | 医生调价次数 |
+
 ### 患者参与状态
 
 | 编码 | 含义 |
@@ -2155,6 +2595,9 @@ erDiagram
 | `content_type` | 2 | 图片 |
 | `content_type` | 3 | 文件 |
 | `content_type` | 4 | 系统消息 |
+| `content_origin` | 1 | 人工输入 |
+| `content_origin` | 2 | ASR 原始转写 |
+| `content_origin` | 3 | 人工修正 |
 
 ## 7.7 医疗报告
 
@@ -2169,10 +2612,14 @@ erDiagram
 
 补充：
 
-- `review_status=1 AND published_at IS NULL`：审核通过待发布；
-- `review_status=1 AND published_at IS NOT NULL`：已发布；
-- `review_status=0`：允许公共队列或已认领；
-- `review_status=2`：已驳回，未发布。
+- `review_status=1`：报告审核通过；
+- AI 报告可查看：`review_status=1` 且存在有效 paid 订单；
+- 免费 MDT 报告可查看：`review_status=1` 且 `fee_type=0`；
+- 收费 MDT 报告可查看：`review_status=1` 且存在有效 paid 订单；
+- `published_at` 记录首次满足开放条件的时间，不再作为唯一访问判断条件；
+- `review_status=0`：报告待审核，可能正在等待患者选择医生或医生接受任务；
+- `review_status=2`：报告已退回，未开放；
+- `review_status=3`：医生审核中。
 
 ## 7.8 文件资源
 
@@ -2220,6 +2667,47 @@ erDiagram
 | `system_setting.setting_key` | 开放字符串 | 配置键 | CHECK 非空 |
 | `system_setting.setting_value` | JSON | 配置值 | JSON 非空 |
 
+## 7.11 报告审核任务与支付订单
+
+### 报告审核任务
+
+| 字段 | 编码 | 含义 |
+|---|---|---|
+| `report_review_task.status` | 0 | pending_accept，等待医生接受 |
+| `report_review_task.status` | 1 | accepted，医生已接受，审核中 |
+| `report_review_task.status` | 2 | rejected，医生拒绝任务 |
+| `report_review_task.status` | 3 | completed，审核完成 |
+| `report_review_task.status` | 4 | cancelled，任务取消 |
+| `report_review_task.outcome` | 1 | approved，审核通过 |
+| `report_review_task.outcome` | 2 | returned，退回修改 |
+
+补充：
+
+- `outcome` 仅 completed 状态填写；
+- completed 状态必须同时有 `completed_at`、`closed_at`；
+- rejected/cancelled 状态只要求 `closed_at` 非空；
+- accepted_at 在 cancelled 状态下可以为空或保留；
+- MDT 报告不创建审核任务。
+
+### 支付订单
+
+| 字段 | 编码 | 含义 |
+|---|---|---|
+| `payment_order.status` | 0 | pending，待支付 |
+| `payment_order.status` | 1 | paid，已支付 |
+| `payment_order.status` | 2 | closed，已关闭 |
+| `payment_order.status` | 3 | refunded，已退款 |
+| `payment_order.price_source` | 1 | AI 平台统一价格 |
+| `payment_order.price_source` | 2 | MDT 患者确认金额 |
+
+补充：
+
+- 同一报告同时最多一笔 pending 或 paid 订单；
+- 退款、关闭后允许重新下单；
+- 支付成功不改变报告审核状态；
+- 订单金额为下单快照；
+- 免费 MDT 不创建订单。
+
 ---
 
 # 第八章 数据库约束和安全设计
@@ -2241,6 +2729,11 @@ ON UPDATE RESTRICT
 
 既有 01 的 `account_role`、`role_permission` 使用 `ON UPDATE CASCADE`，属于历史 RBAC 关联表；其他业务表按 RESTRICT 设计。
 
+V002 新增：
+- 报告审核任务与报告、医生的外键；
+- 支付订单与报告的外键；
+- 报告意向审核医生与医生、推荐科室与科室的外键。
+
 ## 8.2 CHECK 约束和状态合法性
 
 数据库 CHECK 负责单行字段组合：
@@ -2252,7 +2745,13 @@ ON UPDATE RESTRICT
 - 报告审核字段组合；
 - MDT 最终意见审核/确认字段组合；
 - 文件来源二选一；
-- 标题、内容、存储 key 非空。
+- 标题、内容、存储 key 非空；
+- MDT 收费类型、金额、确认金额和确认时间组合；
+- MDT 患者/医生拒绝原因与参与状态组合；
+- MDT AI 协作状态、展示步骤和轮次；
+- ASR 原始/人工修正文本和 `content_type=1` 组合；
+- 报告审核任务状态、审核结果和完成/关闭时间组合；
+- 支付订单状态、金额、价格来源和支付/关闭/退款时间组合。
 
 CHECK 不负责：
 
@@ -2276,7 +2775,11 @@ CHECK 不负责：
 - 会诊消息/问诊消息顺序；
 - 文件存储标识；
 - 角色/权限编码；
-- 账号角色、角色权限关联。
+- 账号角色、角色权限关联；
+- 同一报告同时最多一个活动审核任务；
+- 同一报告同时最多一笔活动支付订单；
+- 订单编号；
+- 支付交易号（非空时）。
 
 ## 8.4 组合索引和查询性能
 
@@ -2287,6 +2790,8 @@ CHECK 不负责：
 - 会诊消息顺序；
 - 医生参与会诊；
 - 患者报告列表；
+- 报告审核任务列表；
+- 支付订单列表；
 - 未读通知；
 - 审计操作历史；
 - 机构科室列表。
@@ -2319,7 +2824,12 @@ CHECK 不负责：
 后端必须校验：
 
 - 患者只能查看自己的患者资料、病例、问诊、MDT 和报告；
-- 患者只能查看 `medical_report.review_status=1 AND published_at IS NOT NULL` 的报告；
+- 患者只能查看满足开放条件的完整报告：
+  - AI 报告：`review_status=1` 且存在有效 paid 支付订单；
+  - 免费 MDT：`review_status=1` 且 `fee_type=0`；
+  - 收费 MDT：`review_status=1` 且存在有效 paid 支付订单；
+- `published_at` 只是首次开放时间，不能单独作为访问条件；
+- 支付成功、退款或关闭不改变报告 `review_status`；
 - 患者只能查看 `mdt_consultation_message.visibility_type=1` 的消息；
 - AI 公开消息必须 `review_status=2` 才展示；
 - 患者不能查看 MDT 内部消息和 AI 内部推理。
@@ -2332,9 +2842,11 @@ CHECK 不负责：
 
 - 医生只能访问自己关联的患者；
 - 医生只能访问自己参与或发起的 MDT；
-- 医生只能审核分配给自己的报告或公共队列报告；
+- 医生只能处理分配给自己的 AI 报告审核任务，不提供公共待认领队列；
+- 医生接受关联后，只能为其负责的待审 AI 报告创建审核任务；
 - 医生内部讨论和 AI 内部消息只对有效参与医生开放；
-- 医生上传/下载附件必须属于其可访问的消息。
+- 医生上传/下载附件必须属于其可访问的消息；
+- MDT 报告审核随最终意见确认完成，医生不通过审核任务重复审核 MDT 报告。
 
 ## 8.8 文件下载权限
 
@@ -2361,9 +2873,26 @@ CHECK 不负责：
 |---|---|
 | 数据库 DDL | 字段、类型、NULL、默认值、主键、外键、唯一、CHECK、索引 |
 | 数据库事务 | 单事务内的原子性、外键存在性、唯一性 |
-| Spring Service | 跨表状态机、来源完成校验、患者一致性、审核权限、归档版本、通知生成 |
+| Spring Service | 跨表状态机、来源完成校验、患者一致性、审核任务权限、审核权限、MDT 收费确认、最终意见审核、归档版本、通知生成、支付订单和报告访问条件 |
 | 权限层 | 患者/医生/管理员访问控制、文件下载、通知跳转、审计写入 |
 | 外部基础设施 | 对象存储、AI 模型、WebRTC、邮件/短信 |
+
+V002 新增职责：
+
+- 数据库保证审核任务、支付订单各自的活动唯一性，报告状态组合、收费组合、ASR 组合和拒绝原因组合；
+- Spring Service 保证报告状态和审核任务状态同步、患者与医生关系校验、AI 协作状态推进、最终意见确认生成报告、MDT 报告自动审核、订单创建和金额快照；
+- 权限层负责患者报告访问、管理员订单关闭/退款和医生审核任务归属。
+
+## 8.11 支付状态与报告审核状态边界
+
+- `medical_report` 不保存支付状态字段，支付状态统一由 `payment_order` 表达；
+- AI 报告及收费 MDT 报告审核通过后生成 pending 订单，患者支付成功后生成 paid 订单；
+- 免费 MDT 不生成订单；
+- 支付成功不修改报告 `review_status`；
+- 退款、关闭不删除报告或历史订单，但会使报告不再满足完整报告访问条件；
+- 同一报告同时最多一笔 pending 或 paid 订单，退款或关闭后允许重新下单；
+- `published_at` 只表示首次满足开放条件的时间，不能替代支付状态查询；
+- `report_review_task` 与 `payment_order` 是两个独立的活动唯一约束对象，不能互相替代。
 
 ---
 
@@ -2451,21 +2980,45 @@ CHECK 不负责：
 |---|---|
 | 报告编号 | `uk_medical_report_no` |
 | 报告来源唯一 | `uk_medical_report_ai_source`、`uk_medical_report_mdt_source` |
-| 患者报告列表/发布过滤 | `idx_medical_report_patient_status(patient_id, review_status, published_at)` |
+| 患者报告列表/状态过滤 | `idx_medical_report_patient_status(patient_id, review_status, published_at)` |
 | 医生审核列表 | `idx_medical_report_reviewer_status(reviewer_doctor_id, review_status)` |
 | 按类型和工作台筛选 | `idx_medical_report_type_status(report_type, review_status, updated_at)` |
+| 意向审核医生 | `idx_medical_report_preferred_reviewer` |
+| 推荐科室 | `idx_medical_report_recommended_department` |
 
-患者查询典型条件：
+报告基础查询条件：
 
 ```text
 patient_id = ?
 review_status = 1
-published_at IS NOT NULL
 ```
 
-因此组合索引把 `patient_id`、`review_status`、`published_at` 放在同一索引中。
+完整报告访问还需要进一步满足：
 
-## 9.7 文件、通知、审计
+- AI 报告：存在有效 paid 订单；
+- 免费 MDT：`fee_type=0`；
+- 收费 MDT：存在有效 paid 订单。
+
+组合索引负责缩小报告范围；订单有效性和免费条件由后端结合 `payment_order` 与 `mdt_consultation` 校验。`published_at` 可以作为首次开放时间展示，但不能单独作为访问条件。
+
+## 9.7 报告审核任务与支付订单
+
+| 查询需求 | 索引 |
+|---|---|
+| 报告审核任务列表 | `idx_report_review_task_report_status(report_id, status)` |
+| 医生审核任务列表 | `idx_report_review_task_doctor_status(doctor_id, status)` |
+| 按状态和创建时间筛选任务 | `idx_report_review_task_status_created(status, created_at)` |
+| 同一报告最多一个活动任务 | `uk_report_review_task_active_report(active_report_id)` |
+| 报告支付订单列表 | `idx_payment_order_report_status(report_id, status)` |
+| 按状态和创建时间筛选订单 | `idx_payment_order_status_created(status, created_at)` |
+| 按支付时间查询订单 | `idx_payment_order_paid_at(paid_at)` |
+| 同一报告最多一笔活动订单 | `uk_payment_order_active_report(active_report_id)` |
+| 订单编号 | `uk_payment_order_no(order_no)` |
+| 支付交易号 | `uk_payment_order_trade_no(payment_trade_no)` |
+
+`active_report_id` 是生成列，只有活动状态（审核任务的 pending_accept/accepted、支付订单的 pending/paid）才等于 `report_id`；历史数据为 NULL，因此唯一索引不会阻塞历史任务或历史订单。
+
+## 9.8 文件、通知、审计
 
 | 查询需求 | 索引 |
 |---|---|
@@ -2481,7 +3034,7 @@ published_at IS NOT NULL
 | 失败操作 | `idx_audit_log_result_time` |
 | 配置修改人 | `idx_system_setting_updated_by` |
 
-## 9.8 JSON 索引说明
+## 9.9 JSON 索引说明
 
 当前没有为 JSON 内部字段建立索引：
 
@@ -2514,23 +3067,44 @@ database/sql/12_audit_log.sql
 database/sql/13_system_setting.sql
 ```
 
+`01—13` 是基础初始化脚本，共创建 25 张基础表。
+
 历史迁移：
 
 ```text
 database/migrations/V001_p0_p1_hardening.sql
 ```
 
-## 10.2 全新数据库
+V001 用于旧版 01—12 数据库升级到 25 表结构，是历史迁移记录。
 
-按 01—13 顺序执行：
+当前增量迁移：
 
 ```text
-01 → 02 → 03 → 04 → 05 → 06 → 07 → 08 → 09 → 10 → 11 → 12 → 13
+database/migrations/V002_business_workflow.sql
 ```
 
-预期 25 张表。
+V002 在 25 张基础表上新增 `report_review_task`、`payment_order` 两张表，并修改 4 张现有表，当前数据库达到 27 张表。
 
-不执行 `V001_p0_p1_hardening.sql`，因为 01—13 已经包含最终结构。
+V002 配套检查脚本：
+
+```text
+database/migrations/V002_precheck.sql   -- 迁移前只读检查
+database/migrations/V002_verify.sql    -- 迁移后只读验证
+```
+
+## 10.2 全新数据库
+
+按 `01—13` 顺序执行基础初始化，然后执行 V002：
+
+```text
+01 → 02 → 03 → 04 → 05 → 06 → 07 → 08 → 09 → 10 → 11 → 12 → 13 → V002
+```
+
+预期 27 张表。
+
+不执行 `V001_p0_p1_hardening.sql`，因为 `01—13` 已经包含 V001 对应结构；V002 用于补充报告审核任务、支付订单和 MDT 业务字段。
+
+如果后续将 V002 合并进初始化脚本，需要同步更新 V002 迁移说明和本章文件列表，避免全新库和增量库产生不同结构。
 
 ## 10.3 旧版数据库迁移
 
@@ -2538,19 +3112,29 @@ database/migrations/V001_p0_p1_hardening.sql
 
 1. 只读核对实际表、字段、CHECK、外键和索引；
 2. 备份数据库；
-3. 执行 `V001_p0_p1_hardening.sql` 一次；
-4. 执行后核对 25 张表。
+3. 执行 `V001_p0_p1_hardening.sql` 一次，升级到 25 张表；
+4. 执行 `V002_precheck.sql` 检查 V002 前置条件；
+5. 执行 `V002_business_workflow.sql` 一次，升级到 27 张表；
+6. 执行 `V002_verify.sql` 验证。
 
 V001 已包含 `system_setting` 创建，因此旧库升级时不要再单独执行 `13_system_setting.sql`。
 
 ## 10.4 已完成 V001 的当前数据库
 
-当前 `medbuddy` 数据库已经完成 V001：
+当前 `medbuddy` 数据库已经完成 V001 和 V002，共 27 张表：
 
 - 不重复执行 V001；
-- 不重新执行 01—13；
-- 保留 V001 作为历史迁移记录；
-- 修改业务数据时直接按当前 25 表结构操作。
+- 不重复执行 V002；
+- 不重新执行 `01—13`；
+- 保留 V001 作为历史迁移记录，保留 V002 作为当前增量迁移记录；
+- 修改业务数据时直接按当前 27 表结构操作。
+
+当前 27 表结构由以下两部分组成：
+
+- V001 对应的 25 张基础表；
+- V002 新增的 2 张表及 17 个新增字段。
+
+V002 不修改 V001 文件，不删除或重建现有表。
 
 ## 10.5 `CREATE TABLE IF NOT EXISTS` 的风险
 
@@ -2559,24 +3143,31 @@ V001 已包含 `system_setting` 创建，因此旧库升级时不要再单独执
 因此：
 
 - 不能通过重跑初始化脚本升级旧库；
-- 旧库必须使用 V001 或单独 ALTER 迁移；
-- 初始化脚本和迁移脚本不能混为同一份文件。
+- 旧库必须使用 V001/V002 或单独 ALTER 迁移；
+- 初始化脚本和迁移脚本不能混为同一份文件；
+- V002 迁移脚本不是幂等脚本，不能重复执行；
+- V002 执行前必须备份，并先运行 V002_precheck.sql；
+- V002 执行后必须运行 V002_verify.sql。
+
+当前 `01—13` 仍是 25 表基础结构，V002 是独立的增量迁移脚本；全新数据库需要执行 `01—13` 后再执行 V002。
 
 ## 10.6 初始化、迁移和实际数据库的关系
 
 ```text
 初始化脚本 01—13
-  = 面向全新数据库的最终结构
+  = 25 张基础表
 
 V001_p0_p1_hardening.sql
-  = 面向旧版 01—12 数据库的一次性升级记录
+  = 旧版 22 表数据库升级到 25 表结构的历史记录
+
+V002_business_workflow.sql
+  = 25 表结构升级到 27 表结构的当前增量迁移
 
 当前实际数据库
-  = 已执行 V001 的 25 表结构
+  = 已执行 V001 + V002 的 27 表结构
 ```
 
-当前环境不能建立只读数据库连接，因此本文未对实际数据库执行 `SHOW CREATE TABLE` 核验。  
-上述关系依据项目 SQL 文件和已确认的迁移结果；如果实际数据库与初始化脚本不一致，应单独记录并以实际结构为准。
+`V002_verify.sql` 用于确认 27 张表、2 张新表、17 个新增字段、5 个外键、19 个新增 CHECK、2 个生成列和新唯一索引；原有 25 张表必须继续存在。
 
 ---
 
@@ -2584,21 +3175,24 @@ V001_p0_p1_hardening.sql
 
 ## 11.1 设计优点
 
-1. **模块边界清晰**：账号、机构、人员、问诊、MDT、报告、文件、通知、审计分离。
+1. **模块边界清晰**：账号、机构、人员、问诊、MDT、报告、审核任务、支付订单、文件、通知、审计分离。
 2. **关系约束完整**：关键实体使用外键和唯一索引，减少孤儿数据和重复关系。
-3. **状态设计分层**：会诊整体状态、工作流阶段、患者参与、医生参与、总结状态、最终意见状态和归档状态分开。
-4. **MDT 工作流可追溯**：阶段总结和最终意见按版本保存，支持 AI 原始版和医生审核版。
+3. **状态设计分层**：会诊整体状态、工作流阶段、AI 协作状态、收费确认、患者参与、医生参与、总结状态、最终意见状态和归档状态分开。
+4. **MDT 工作流可追溯**：阶段总结和最终意见按版本保存，支持 AI 原始版和医生审核版；ASR 原文和人工修正文本分别保留。
 5. **统一报告模型**：AI 报告和 MDT 报告共用一张表，通过来源类型和唯一来源字段防止重复。
-6. **文件与二进制分离**：数据库只保存文件元数据和外部存储 key。
-7. **通知和审计独立**：既支持站内通知，也能记录管理员关键操作。
-8. **JSON 适度使用**：适合健康档案、报告正文、阶段总结和系统配置，不把所有内容拆成大量子表。
+6. **审核任务可追溯**：AI 报告审核任务通过 `report_review_task` 保存完整历史，活动任务由生成列唯一约束限制。
+7. **支付与审核分离**：支付订单有独立状态、金额快照和活动订单约束，支付成功不改变报告审核状态。
+8. **文件与二进制分离**：数据库只保存文件元数据和外部存储 key。
+9. **通知和审计独立**：既支持站内通知，也能记录管理员关键操作。
+10. **JSON 适度使用**：适合健康档案、报告正文、阶段总结和系统配置，不把所有内容拆成大量子表。
 
 ## 11.2 设计取舍
 
-- 报告只保留当前版本号和正文，不建报告版本表、审核历史表；历史版本能力留给后续需求。
+- 报告只保留当前版本号和正文，不建报告正文版本表；审核任务历史由 `report_review_task` 保存，历史版本能力留给后续需求。
 - 医生擅长领域使用 JSON，不建专业方向关联表；当前不按擅长领域建立复杂筛选。
 - 专家申请、资质审核和附件材料属于后续 P2 能力，当前未建独立专家申请表。
 - MDT 调度、AI 运行细节、患者补充资料结构化字段未独立建表，分别由消息内容和后端业务承载。
+- 报告访问条件由审核状态、MDT 收费和支付订单联合判断，不在报告表冗余支付状态。
 - 通知和审计的多态关联不建外键，由后端校验对象存在性和访问权限。
 - 科室采用两级结构，不建立无限层级树。
 
@@ -2615,11 +3209,13 @@ V001_p0_p1_hardening.sql
 
 ## 11.4 后续可扩展方向
 
-- 报告版本和审核历史；
+- 报告正文版本历史；
 - 专家申请、资质审核和资质附件；
 - AI 智能体运行记录和证据结构；
 - MDT 调度记录；
 - 患者补充资料结构化字段；
+- 支付交易流水和真实支付渠道对账；
+- 报告审核任务超时和自动流转记录；
 - 通知偏好和外部推送；
 - 更细的审计不可变保护。
 

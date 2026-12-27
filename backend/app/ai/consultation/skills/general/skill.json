@@ -1,0 +1,51 @@
+{
+  "id": "general",
+  "name": "通用问诊",
+  "description": "未命中特定主诉时的通用问诊规则与信息缺口。",
+  "keywords": [],
+  "topics": [
+    {
+      "key": "course",
+      "label": "起病时间与病程",
+      "guidance": "确认主要症状何时开始、目前持续了多久。",
+      "required": true,
+      "completion": {
+        "symptom_fields": ["duration"]
+      }
+    },
+    {
+      "key": "severity",
+      "label": "严重程度",
+      "guidance": "确认症状对活动的影响和患者主观感受到的严重程度。",
+      "required": true,
+      "completion": {
+        "symptom_fields": ["severity"]
+      }
+    },
+    {
+      "key": "associated_symptoms",
+      "label": "伴随症状",
+      "guidance": "确认是否伴随其他需要关注的症状；明确否认也要记录。",
+      "required": true,
+      "completion": {
+        "note_tags": ["伴随症状"]
+      }
+    },
+    {
+      "key": "medical_history",
+      "label": "相关既往病史",
+      "guidance": "确认相关既往病史和目前治疗情况；患者明确否认也要记录。",
+      "required": true,
+      "completion": {
+        "reported_list_fields": ["medical_history"]
+      }
+    }
+  ],
+  "red_flag_hints": [
+    "呼吸困难、明显气促或静息时喘憋",
+    "持续加重的剧烈疼痛",
+    "晕厥、意识改变或抽搐",
+    "大量出血",
+    "持续高热伴明显不适"
+  ]
+}

@@ -1,0 +1,730 @@
+"""Persistence-backed AI consultation creation, turns, and patient queries."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from datetime import UTC, datetime
+from typing import Any, Mapping, Protocol
+from uuid import uuid4
+
+from pydantic import ValidationError as PydanticValidationError
+from sqlalchemy import text
+from sqlalchemy.exc import IntegrityError, SQLAlchemyError
+from sqlalchemy.orm import Session
+
+from app.ai.context import RunContext
+from app.ai.consultation.schemas import ConsultationTurnResult
+from app.ai.llm import LLMError
+from app.ai.medical_safety import UnsafeMedicalClaimError
+from app.schemas.ai_consultation import (
+    AIConsultationListResponse,
+    AIConsultationMessagePage,
+    AIConsultationRead,
+    ConsultationCreateRequest,
+    ConsultationMessage,
+    PatientMessageCreateRequest,
+    SendAIConsultationMessageRequest,
+    SendAIConsultationMessageResponse,
+)
+from app.schemas.consultation_state import (
+    ConsultationState,
+    PatientReportedInfo,
+)
+from app.schemas.enums import (
+    ConsultationStatus,
+    MessageContentType,
+    MessageSenderType,
+    RiskLevel,
+)
+from app.services.ai_consultation_context import (
+    load_restored_context,
+    message_from_row,
+    serialize_consultation_state,
+    try_parse_risk_level,
+)
+from app.services.consultation_errors import (
+    ConsultationConflictError,
+    ConsultationModelInvalidError,
+    ConsultationModelUnavailableError,
+    ConsultationNotFoundError,
+    ConsultationSkillUnavailableError,
+    ConsultationStateError,
+    ConsultationUnavailableError,
+)
+
+_STATUS_TO_INT = {
+    ConsultationStatus.ongoing: 0,
+    ConsultationStatus.completed: 1,
+    ConsultationStatus.cancelled: 2,
+}
+_STATUS_FROM_INT = {value: key for key, value in _STATUS_TO_INT.items()}
+_SENDER_TO_INT = {
+    MessageSenderType.patient: 1,
+    MessageSenderType.main_agent: 2,
+    MessageSenderType.specialist_agent: 3,
+    MessageSenderType.system: 4,
+}
+_SENDER_FROM_INT = {value: key for key, value in _SENDER_TO_INT.items()}
+_CONTENT_TO_INT = {
+    MessageContentType.text: 1,
+    MessageContentType.image: 2,
+    MessageContentType.file: 3,
+}
+_CONTENT_FROM_INT = {value: key for key, value in _CONTENT_TO_INT.items()}
+
+_CONSULTATION_SELECT = """
+SELECT
+  c.id,
+  c.consultation_no,
+  c.patient_id,
+  c.title,
+  c.chief_complaint,
+  c.state_json,
+  c.skill_id,
+  c.risk_advice,
+  c.status,
+  c.started_at,
+  c.ended_at,
+  c.created_at,
+  c.updated_at,
+  COALESCE(m.last_sequence_no, 0) AS last_sequence_no
+FROM ai_consultation AS c
+LEFT JOIN (
+  SELECT consultation_id, MAX(sequence_no) AS last_sequence_no
+  FROM ai_consultation_message
+  GROUP BY consultation_id
+) AS m ON m.consultation_id = c.id
+"""
+_MESSAGE_SELECT = """
+SELECT id, consultation_id, sender_type, agent_name, content_type,
+       content, sequence_no, created_at
+FROM ai_consultation_message
+"""
+_SEND_HEADER_SELECT = """
+SELECT
+  c.id,
+  c.patient_id,
+  c.status,
+  c.state_json,
+  c.skill_id,
+  c.risk_advice,
+  COALESCE(m.last_sequence_no, 0) AS last_sequence_no
+FROM ai_consultation AS c
+LEFT JOIN (
+  SELECT consultation_id, MAX(sequence_no) AS last_sequence_no
+  FROM ai_consultation_message
+  GROUP BY consultation_id
+) AS m ON m.consultation_id = c.id
+"""
+
+
+class ConsultationFlow(Protocol):
+    """The subset of Task 3 flow behavior used by this application service."""
+
+    def handle_patient_message(
+        self,
+        context: RunContext,
+        patient_message: PatientMessageCreateRequest,
+        *,
+        skill_id: str | None = None,
+    ) -> ConsultationTurnResult: ...
+
+
+@dataclass(frozen=True)
+class _PersistedTurn:
+    patient: Mapping[str, Any]
+    reply: Mapping[str, Any]
+
+
+class AIConsultationService:
+    """Application service for patient-owned AI consultation persistence."""
+
+    def __init__(
+        self,
+        session: Session,
+        flow_service: ConsultationFlow,
+    ) -> None:
+        self._session = session
+        self._flow = flow_service
+
+    def create(
+        self,
+        patient_id: int,
+        request: ConsultationCreateRequest,
+    ) -> AIConsultationRead:
+        state = ConsultationState(
+            patient_reported=PatientReportedInfo(
+                chief_complaint=request.chief_complaint,
+            )
+        )
+        consultation_no = _new_consultation_no()
+        try:
+            result = self._session.execute(
+                text(
+                    "INSERT INTO ai_consultation "
+                    "(consultation_no, patient_id, title, chief_complaint, "
+                    "state_json, status) "
+                    "VALUES (:consultation_no, :patient_id, :title, "
+                    ":chief_complaint, :state_json, 0)"
+                ),
+                {
+                    "consultation_no": consultation_no,
+                    "patient_id": patient_id,
+                    "title": request.title,
+                    "chief_complaint": request.chief_complaint,
+                    "state_json": serialize_consultation_state(state),
+                },
+            )
+            new_id = result.lastrowid
+            self._session.commit()
+        except SQLAlchemyError:
+            self._session.rollback()
+            raise
+        if not new_id:
+            raise ConsultationUnavailableError("consultation insert returned no id")
+        return self.get_detail(patient_id, int(new_id))
+
+    def list(
+        self,
+        patient_id: int,
+        *,
+        page: int,
+        page_size: int,
+        status: ConsultationStatus | None = None,
+    ) -> AIConsultationListResponse:
+        conditions = ["c.patient_id = :patient_id"]
+        parameters: dict[str, Any] = {"patient_id": patient_id}
+        if status is not None:
+            conditions.append("c.status = :status")
+            parameters["status"] = _STATUS_TO_INT[status]
+        where_clause = " AND ".join(conditions)
+        total = self._session.execute(
+            text(
+                "SELECT COUNT(*) FROM ai_consultation AS c "
+                f"WHERE {where_clause}"
+            ),
+            parameters,
+        ).scalar_one()
+        rows = self._session.execute(
+            text(
+                _CONSULTATION_SELECT
+                + f" WHERE {where_clause} "
+                "ORDER BY c.started_at DESC, c.id DESC "
+                "LIMIT :limit OFFSET :offset"
+            ),
+            {
+                **parameters,
+                "limit": page_size,
+                "offset": (page - 1) * page_size,
+            },
+        ).mappings().all()
+        return AIConsultationListResponse(
+            items=[_consultation_read(row) for row in rows],
+            page=page,
+            page_size=page_size,
+            total=total,
+        )
+
+    def get_detail(
+        self,
+        patient_id: int,
+        consultation_id: int,
+    ) -> AIConsultationRead:
+        row = self._session.execute(
+            text(
+                _CONSULTATION_SELECT
+                + " WHERE c.id = :consultation_id AND c.patient_id = :patient_id"
+            ),
+            {
+                "consultation_id": consultation_id,
+                "patient_id": patient_id,
+            },
+        ).mappings().first()
+        if row is None:
+            raise ConsultationNotFoundError("consultation was not found")
+        return _consultation_read(row)
+
+    def list_messages(
+        self,
+        patient_id: int,
+        consultation_id: int,
+        *,
+        after_sequence_no: int,
+        limit: int,
+    ) -> AIConsultationMessagePage:
+        self._require_owned_consultation(patient_id, consultation_id)
+        rows = self._session.execute(
+            text(
+                _MESSAGE_SELECT
+                + " WHERE consultation_id = :consultation_id "
+                "AND sender_type IN (1, 2) "
+                "AND sequence_no > :after_sequence_no "
+                "ORDER BY sequence_no ASC LIMIT :limit"
+            ),
+            {
+                "consultation_id": consultation_id,
+                "after_sequence_no": after_sequence_no,
+                "limit": limit + 1,
+            },
+        ).mappings().all()
+        has_more = len(rows) > limit
+        visible_rows = rows[:limit]
+        items = [message_from_row(row) for row in visible_rows]
+        next_after = items[-1].sequence_no if has_more else None
+        return AIConsultationMessagePage(
+            items=items,
+            has_more=has_more,
+            next_after_sequence_no=next_after,
+        )
+
+    def send(
+        self,
+        patient_id: int,
+        consultation_id: int,
+        request: SendAIConsultationMessageRequest,
+    ) -> SendAIConsultationMessageResponse:
+        header = self._send_header(patient_id, consultation_id)
+        if header is None:
+            raise ConsultationNotFoundError("consultation was not found")
+
+        client_message_id = str(request.client_message_id)
+        existing = self._find_turn(consultation_id, client_message_id)
+        if existing is not None:
+            return self._replay(
+                patient_id,
+                consultation_id,
+                request,
+                existing,
+            )
+
+        if header["status"] != _STATUS_TO_INT[ConsultationStatus.ongoing]:
+            raise ConsultationConflictError("consultation is not ongoing")
+        if request.base_sequence_no != header["last_sequence_no"]:
+            raise ConsultationConflictError("consultation base sequence is stale")
+
+        restored = load_restored_context(
+            self._session,
+            consultation_id,
+            patient_id=patient_id,
+        )
+        if restored.last_sequence_no != request.base_sequence_no:
+            raise ConsultationConflictError("consultation base sequence is stale")
+        original_message_count = len(restored.context.messages)
+
+        # No database transaction or row lock may be held while the three
+        # model-backed agents run.
+        self._session.rollback()
+        patient_message = PatientMessageCreateRequest(content=request.content)
+        try:
+            result = self._flow.handle_patient_message(
+                restored.context,
+                patient_message,
+                skill_id=restored.skill_id,
+            )
+        except LLMError as exc:
+            raise ConsultationModelUnavailableError(
+                "AI service is unavailable"
+            ) from exc
+        except (PydanticValidationError, UnsafeMedicalClaimError) as exc:
+            raise ConsultationModelInvalidError(
+                "AI service returned an invalid response"
+            ) from exc
+        except KeyError as exc:
+            raise ConsultationSkillUnavailableError(
+                "consultation skill is unavailable"
+            ) from exc
+
+        if (
+            restored.skill_id is not None
+            and result.skill_id != restored.skill_id
+        ):
+            raise ConsultationStateError("skill changed during the turn")
+        new_messages = restored.context.messages[original_message_count:]
+        if len(new_messages) != 2:
+            raise ConsultationStateError(
+                "one consultation turn must produce exactly two public messages"
+            )
+        patient_new, reply_new = new_messages
+        self._validate_new_messages(
+            request,
+            result,
+            patient_new,
+            reply_new,
+        )
+        state = restored.context.state
+        if state.should_suggest_end != result.should_suggest_end:
+            raise ConsultationStateError(
+                "turn completion flag does not match the state snapshot"
+            )
+        final_status = (
+            _STATUS_TO_INT[ConsultationStatus.completed]
+            if result.should_suggest_end
+            else _STATUS_TO_INT[ConsultationStatus.ongoing]
+        )
+        skill_id = restored.skill_id or result.skill_id
+        state_json = serialize_consultation_state(state)
+        risk_advice = restored.context.risk_advice
+        chief_complaint = state.patient_reported.chief_complaint
+
+        try:
+            locked = self._session.execute(
+                text(
+                    "SELECT c.id, c.status, c.skill_id, c.state_json, "
+                    "c.risk_advice "
+                    "FROM ai_consultation AS c "
+                    "WHERE c.id = :consultation_id "
+                    "AND c.patient_id = :patient_id FOR UPDATE"
+                ),
+                {
+                    "consultation_id": consultation_id,
+                    "patient_id": patient_id,
+                },
+            ).mappings().first()
+            if locked is None:
+                self._session.rollback()
+                raise ConsultationNotFoundError("consultation was not found")
+
+            existing = self._find_turn(consultation_id, client_message_id)
+            if existing is not None:
+                if existing.patient["content"] != request.content:
+                    self._session.rollback()
+                    raise ConsultationConflictError(
+                        "clientMessageId was reused with different content"
+                    )
+                self._session.rollback()
+                return self._build_send_response(
+                    patient_id,
+                    consultation_id,
+                    existing,
+                )
+            if locked["status"] != _STATUS_TO_INT[ConsultationStatus.ongoing]:
+                self._session.rollback()
+                raise ConsultationConflictError("consultation is not ongoing")
+            if locked["skill_id"] != restored.skill_id:
+                self._session.rollback()
+                raise ConsultationConflictError(
+                    "consultation skill changed during the turn"
+                )
+            current_sequence = self._max_sequence(consultation_id)
+            if current_sequence != request.base_sequence_no:
+                self._session.rollback()
+                raise ConsultationConflictError(
+                    "consultation base sequence is stale"
+                )
+            if (
+                patient_new.sequence_no != current_sequence + 1
+                or reply_new.sequence_no != current_sequence + 2
+            ):
+                self._session.rollback()
+                raise ConsultationConflictError(
+                    "turn message sequence is not contiguous"
+                )
+
+            self._session.execute(
+                text(
+                    "INSERT INTO ai_consultation_message "
+                    "(consultation_id, sender_type, agent_name, content_type, "
+                    "content, sequence_no, client_message_id) "
+                    "VALUES (:consultation_id, :sender_type, :agent_name, "
+                    ":content_type, :content, :sequence_no, :client_message_id)"
+                ),
+                {
+                    "consultation_id": consultation_id,
+                    "sender_type": _SENDER_TO_INT[
+                        patient_new.sender_type
+                    ],
+                    "agent_name": patient_new.agent_name,
+                    "content_type": _CONTENT_TO_INT[
+                        patient_new.content_type
+                    ],
+                    "content": patient_new.content,
+                    "sequence_no": patient_new.sequence_no,
+                    "client_message_id": client_message_id,
+                },
+            )
+            self._session.execute(
+                text(
+                    "INSERT INTO ai_consultation_message "
+                    "(consultation_id, sender_type, agent_name, content_type, "
+                    "content, sequence_no, client_message_id) "
+                    "VALUES (:consultation_id, :sender_type, :agent_name, "
+                    ":content_type, :content, :sequence_no, NULL)"
+                ),
+                {
+                    "consultation_id": consultation_id,
+                    "sender_type": _SENDER_TO_INT[reply_new.sender_type],
+                    "agent_name": reply_new.agent_name,
+                    "content_type": _CONTENT_TO_INT[
+                        reply_new.content_type
+                    ],
+                    "content": reply_new.content,
+                    "sequence_no": reply_new.sequence_no,
+                },
+            )
+            if final_status == _STATUS_TO_INT[ConsultationStatus.completed]:
+                self._session.execute(
+                    text(
+                        "UPDATE ai_consultation SET "
+                        "state_json = :state_json, "
+                        "risk_advice = :risk_advice, "
+                        "skill_id = COALESCE(skill_id, :skill_id), "
+                        "chief_complaint = COALESCE(chief_complaint, :chief_complaint), "
+                        "status = 1, ended_at = CURRENT_TIMESTAMP "
+                        "WHERE id = :consultation_id "
+                        "AND patient_id = :patient_id"
+                    ),
+                    {
+                        "state_json": state_json,
+                        "risk_advice": risk_advice,
+                        "skill_id": skill_id,
+                        "chief_complaint": chief_complaint,
+                        "consultation_id": consultation_id,
+                        "patient_id": patient_id,
+                    },
+                )
+            else:
+                self._session.execute(
+                    text(
+                        "UPDATE ai_consultation SET "
+                        "state_json = :state_json, "
+                        "risk_advice = :risk_advice, "
+                        "skill_id = COALESCE(skill_id, :skill_id), "
+                        "chief_complaint = COALESCE(chief_complaint, :chief_complaint), "
+                        "status = 0 "
+                        "WHERE id = :consultation_id "
+                        "AND patient_id = :patient_id"
+                    ),
+                    {
+                        "state_json": state_json,
+                        "risk_advice": risk_advice,
+                        "skill_id": skill_id,
+                        "chief_complaint": chief_complaint,
+                        "consultation_id": consultation_id,
+                        "patient_id": patient_id,
+                    },
+                )
+            self._session.commit()
+        except IntegrityError:
+            self._session.rollback()
+            existing = self._find_turn(consultation_id, client_message_id)
+            if existing is not None:
+                if existing.patient["content"] == request.content:
+                    return self._build_send_response(
+                        patient_id,
+                        consultation_id,
+                        existing,
+                    )
+                raise ConsultationConflictError(
+                    "clientMessageId was reused with different content"
+                ) from None
+            raise ConsultationConflictError(
+                "consultation changed concurrently"
+            ) from None
+        except SQLAlchemyError as exc:
+            self._session.rollback()
+            raise ConsultationUnavailableError(
+                "consultation persistence is unavailable"
+            ) from exc
+        except (ConsultationNotFoundError, ConsultationConflictError):
+            self._session.rollback()
+            raise
+
+        patient_row = self._message_by_sequence(
+            consultation_id,
+            patient_new.sequence_no,
+        )
+        reply_row = self._message_by_sequence(
+            consultation_id,
+            reply_new.sequence_no,
+        )
+        if patient_row is None or reply_row is None:
+            raise ConsultationUnavailableError(
+                "persisted turn could not be read back"
+            )
+        return self._build_send_response(
+            patient_id,
+            consultation_id,
+            _PersistedTurn(patient=patient_row, reply=reply_row),
+        )
+
+    def _require_owned_consultation(
+        self,
+        patient_id: int,
+        consultation_id: int,
+    ) -> None:
+        found = self._session.execute(
+            text(
+                "SELECT 1 FROM ai_consultation "
+                "WHERE id = :consultation_id AND patient_id = :patient_id"
+            ),
+            {
+                "consultation_id": consultation_id,
+                "patient_id": patient_id,
+            },
+        ).scalar_one_or_none()
+        if found is None:
+            raise ConsultationNotFoundError("consultation was not found")
+
+    def _send_header(
+        self,
+        patient_id: int,
+        consultation_id: int,
+    ) -> Mapping[str, Any] | None:
+        return self._session.execute(
+            text(
+                _SEND_HEADER_SELECT
+                + " WHERE c.id = :consultation_id "
+                "AND c.patient_id = :patient_id"
+            ),
+            {
+                "consultation_id": consultation_id,
+                "patient_id": patient_id,
+            },
+        ).mappings().first()
+
+    def _max_sequence(self, consultation_id: int) -> int:
+        return int(
+            self._session.execute(
+                text(
+                    "SELECT COALESCE(MAX(sequence_no), 0) "
+                    "FROM ai_consultation_message "
+                    "WHERE consultation_id = :consultation_id"
+                ),
+                {"consultation_id": consultation_id},
+            ).scalar_one()
+        )
+
+    def _find_turn(
+        self,
+        consultation_id: int,
+        client_message_id: str,
+    ) -> _PersistedTurn | None:
+        patient_row = self._session.execute(
+            text(
+                _MESSAGE_SELECT
+                + " WHERE consultation_id = :consultation_id "
+                "AND client_message_id = :client_message_id "
+                "AND sender_type = 1"
+            ),
+            {
+                "consultation_id": consultation_id,
+                "client_message_id": client_message_id,
+            },
+        ).mappings().first()
+        if patient_row is None:
+            return None
+        reply_row = self._session.execute(
+            text(
+                _MESSAGE_SELECT
+                + " WHERE consultation_id = :consultation_id "
+                "AND sequence_no = :reply_sequence_no "
+                "AND sender_type = 2"
+            ),
+            {
+                "consultation_id": consultation_id,
+                "reply_sequence_no": patient_row["sequence_no"] + 1,
+            },
+        ).mappings().first()
+        if reply_row is None:
+            raise ConsultationStateError("persisted turn is incomplete")
+        return _PersistedTurn(patient=patient_row, reply=reply_row)
+
+    def _message_by_sequence(
+        self,
+        consultation_id: int,
+        sequence_no: int,
+    ) -> Mapping[str, Any] | None:
+        return self._session.execute(
+            text(
+                _MESSAGE_SELECT
+                + " WHERE consultation_id = :consultation_id "
+                "AND sequence_no = :sequence_no"
+            ),
+            {
+                "consultation_id": consultation_id,
+                "sequence_no": sequence_no,
+            },
+        ).mappings().first()
+
+    def _replay(
+        self,
+        patient_id: int,
+        consultation_id: int,
+        request: SendAIConsultationMessageRequest,
+        existing: _PersistedTurn,
+    ) -> SendAIConsultationMessageResponse:
+        if existing.patient["content"] != request.content:
+            raise ConsultationConflictError(
+                "clientMessageId was reused with different content"
+            )
+        return self._build_send_response(
+            patient_id,
+            consultation_id,
+            existing,
+        )
+
+    def _build_send_response(
+        self,
+        patient_id: int,
+        consultation_id: int,
+        turn: _PersistedTurn,
+    ) -> SendAIConsultationMessageResponse:
+        patient_message = message_from_row(turn.patient)
+        reply_message = message_from_row(turn.reply)
+        consultation = self.get_detail(patient_id, consultation_id)
+        return SendAIConsultationMessageResponse(
+            patient_message=patient_message,
+            reply_message=reply_message,
+            consultation=consultation,
+        )
+
+    @staticmethod
+    def _validate_new_messages(
+        request: SendAIConsultationMessageRequest,
+        result: ConsultationTurnResult,
+        patient_message: ConsultationMessage,
+        reply_message: ConsultationMessage,
+    ) -> None:
+        if patient_message.sender_type != MessageSenderType.patient:
+            raise ConsultationStateError("turn did not begin with a patient message")
+        if reply_message.sender_type != MessageSenderType.main_agent:
+            raise ConsultationStateError("turn did not end with a public AI message")
+        if patient_message.content != request.content:
+            raise ConsultationStateError("persisted patient content does not match")
+        if reply_message.content != result.reply:
+            raise ConsultationStateError("public reply does not match the flow result")
+        if (
+            patient_message.sequence_no != reply_message.sequence_no - 1
+            or patient_message.content_type != MessageContentType.text
+            or reply_message.content_type != MessageContentType.text
+        ):
+            raise ConsultationStateError("turn message metadata is invalid")
+
+
+def _new_consultation_no() -> str:
+    date_part = datetime.now(UTC).strftime("%Y%m%d")
+    random_part = uuid4().hex[:12].upper()
+    return f"AIC-{date_part}-{random_part}"
+
+
+def _consultation_read(row: Mapping[str, Any]) -> AIConsultationRead:
+    status = _STATUS_FROM_INT.get(row["status"])
+    if status is None:
+        raise ConsultationStateError("consultation status is invalid")
+    last_sequence_no = int(row["last_sequence_no"])
+    risk_level: RiskLevel | None = None
+    if last_sequence_no > 0:
+        risk_level = try_parse_risk_level(row["state_json"])
+    return AIConsultationRead(
+        id=row["id"],
+        consultation_no=row["consultation_no"],
+        title=row["title"],
+        chief_complaint=row["chief_complaint"],
+        status=status,
+        risk_level=risk_level,
+        last_sequence_no=last_sequence_no,
+        started_at=row["started_at"],
+        ended_at=row["ended_at"],
+        created_at=row["created_at"],
+        updated_at=row["updated_at"],
+    )

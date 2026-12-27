@@ -13,6 +13,7 @@ import { useAuthStore } from '@/stores/auth'
 import { useMdtStore } from '@/stores/mdt'
 import { useReportsStore } from '@/stores/reports'
 import { useBillingStore } from '@/stores/billing'
+import { MDT_FEE_AMOUNT } from '@/config/medicalFees'
 
 const authStore = useAuthStore()
 const mdtStore = useMdtStore()
@@ -92,7 +93,7 @@ function reportStatusLabel(consultation) {
   if (!report) return '暂无报告'
   if (!['approved', 'published'].includes(report.status)) return reportLabel(report.status)
   if (billingStore.canViewReport(report, patientId.value)) {
-    return billingStore.isFreeMdtReport(report) ? '免费开放' : '已支付，已开放'
+    return '已支付，已开放'
   }
   const state = billingStore.paymentStateForReport(report)
   if (state === 'pending') return '审核通过，待支付'
@@ -113,8 +114,8 @@ function openReport(consultation) {
   router.push({ path: '/reports', query: { reportId: consultation.reportId } })
 }
 
-function feeLabel(task) {
-  return task?.feeType === 'paid' ? `¥${Number(task.feeAmount || 0).toFixed(2)}` : '免费'
+function feeLabel() {
+  return `¥${MDT_FEE_AMOUNT.toFixed(2)}`
 }
 
 function feeConfirmed(task) {
@@ -243,12 +244,10 @@ function joinRoom(consultation) {
         <p class="mdt-card__text"><strong>会诊原因：</strong>{{ item.reason }}</p>
         <p class="mdt-card__text">
           <strong>收费方案：</strong>
-          <el-tag :type="item.feeType === 'paid' ? 'warning' : 'success'" size="small" effect="plain" round>
-            {{ feeLabel(item) }}
+          <el-tag type="warning" size="small" effect="plain" round>
+            {{ feeLabel() }}
           </el-tag>
-          <span class="fee-note">
-            {{ item.feeType === 'paid' ? '接受邀请前需明确确认收费金额' : '本次会诊免费，无需支付' }}
-          </span>
+          <span class="fee-note">接受邀请前需明确确认收费金额</span>
         </p>
         <p class="mdt-card__text"><strong>邀请留言：</strong>{{ item.inviteMessage }}</p>
 
@@ -302,8 +301,8 @@ function joinRoom(consultation) {
         <div class="mdt-card__row">
           <span>收费方案</span>
           <div class="tag-row">
-            <el-tag :type="item.feeType === 'paid' ? 'warning' : 'success'" size="small" effect="plain" round>
-              {{ feeLabel(item) }}
+            <el-tag type="warning" size="small" effect="plain" round>
+              {{ feeLabel() }}
             </el-tag>
             <el-tag v-if="feeConfirmed(item)" type="success" size="small" effect="plain" round>
               已确认
@@ -373,7 +372,7 @@ function joinRoom(consultation) {
 
         <div class="mdt-card__meta">
           <span>患者参与：{{ participationLabel(item.participation) }}</span>
-          <span>收费方案：{{ feeLabel(item) }}</span>
+          <span>收费方案：{{ feeLabel() }}</span>
           <span>报告状态：{{ reportStatusLabel(item) }}</span>
         </div>
 
@@ -440,7 +439,7 @@ function joinRoom(consultation) {
           </div>
           <div class="info-item">
             <span>收费方案</span>
-            <strong>{{ feeLabel(activeConsultation) }}</strong>
+            <strong>{{ feeLabel() }}</strong>
           </div>
           <div class="info-item">
             <span>收费确认</span>
@@ -460,8 +459,8 @@ function joinRoom(consultation) {
           type="warning"
           :closable="false"
           show-icon
-          title="本次会诊收费方案尚未确认"
-          :description="`本次方案为${feeLabel(activeConsultation)}，确认参加即代表接受本次收费方案，确认后需医生调整并重新发起的才能变更。`"
+          title="本次会诊收费尚未确认"
+          :description="`本次会诊收费固定为${feeLabel()}，确认参加即代表接受该收费，医生不可调整。`"
         />
 
         <el-button
@@ -538,31 +537,22 @@ function joinRoom(consultation) {
       <div v-if="feeConfirmTask" class="fee-confirm">
         <div class="fee-confirm__head">
           <h3>{{ feeConfirmTask.topic }}</h3>
-          <el-tag
-            :type="feeConfirmTask.feeType === 'paid' ? 'warning' : 'success'"
-            effect="plain"
-            round
-          >
-            {{ feeLabel(feeConfirmTask) }}
+          <el-tag type="warning" effect="plain" round>
+            {{ feeLabel() }}
           </el-tag>
         </div>
         <p><span>主诊医生：</span>{{ feeConfirmTask.chiefDoctor?.name }} · {{ feeConfirmTask.chiefDoctor?.department }}</p>
         <p><span>会诊原因：</span>{{ feeConfirmTask.reason }}</p>
-        <p><span>收费说明：</span>{{ feeConfirmTask.feeType === 'paid' ? '本次为收费会诊，确认后将保存收费金额快照，医生不能直接修改已确认金额。' : '本次为免费会诊，确认后无需支付。' }}</p>
+        <p><span>收费说明：</span>本次会诊收费由平台统一设定，确认后将保存收费金额快照，医生不可调整。</p>
         <el-alert
-          v-if="feeConfirmTask.feeType === 'paid'"
           type="warning"
           :closable="false"
           show-icon
           title="确认后即接受本次收费金额"
-          description="如需调整金额，医生必须取消原方案并重新向您发起确认，您再次确认后才能继续。"
+          :description="`会诊收费固定为 ${feeLabel()}，患者确认后生效。`"
         />
         <el-checkbox v-model="feeConfirmChecked">
-          {{
-            feeConfirmTask.feeType === 'paid'
-              ? `我已阅读并确认本次会诊收费 ${feeLabel(feeConfirmTask)}，同意按此金额接受会诊`
-              : '我已知晓本次会诊为免费，并确认参加/继续本次会诊'
-          }}
+          我已阅读并确认本次会诊收费 {{ feeLabel() }}，同意按此金额接受会诊
         </el-checkbox>
       </div>
       <template #footer>

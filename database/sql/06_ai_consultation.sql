@@ -37,6 +37,9 @@ CREATE TABLE IF NOT EXISTS `ai_consultation` (
   `patient_id`       BIGINT UNSIGNED NOT NULL COMMENT '关联 patient.id',
   `title`            VARCHAR(200)    NOT NULL COMMENT '问诊标题',
   `chief_complaint`  TEXT            NULL COMMENT '患者主诉',
+  `state_json`       JSON            NULL COMMENT '结构化问诊状态 ConsultationState 快照',
+  `skill_id`         VARCHAR(80)     NULL COMMENT '首次选定的问诊 Skill，后续轮次强制复用',
+  `risk_advice`      TEXT            NULL COMMENT '任务三保存的高风险/紧急风险建议',
   `status`           TINYINT UNSIGNED NOT NULL DEFAULT 0 COMMENT '问诊状态：0=进行中，1=已完成，2=已取消',
   `started_at`       DATETIME        NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '开始时间',
   `ended_at`         DATETIME        NULL COMMENT '结束时间；进行中时为 NULL',
@@ -75,10 +78,12 @@ CREATE TABLE IF NOT EXISTS `ai_consultation_message` (
   `content_type`     TINYINT UNSIGNED NOT NULL DEFAULT 1 COMMENT '消息类型：1=文本，2=图片，3=文件',
   `content`          TEXT            NULL COMMENT '消息文本或说明；图片/文件不在此存二进制',
   `sequence_no`      INT UNSIGNED    NOT NULL COMMENT '消息顺序号，从 1 开始，同一问诊内唯一',
+  `client_message_id` VARCHAR(36)    NULL COMMENT '患者消息幂等键，UUID',
   `created_at`       DATETIME        NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '发送时间',
 
   PRIMARY KEY (`id`),
   UNIQUE KEY `uk_ai_message_consultation_sequence` (`consultation_id`, `sequence_no`),
+  UNIQUE KEY `uk_ai_message_client` (`consultation_id`, `client_message_id`),
   KEY `idx_ai_message_consultation_created` (`consultation_id`, `created_at`),
 
   CONSTRAINT `chk_ai_message_sender_type`

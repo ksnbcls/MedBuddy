@@ -32,8 +32,10 @@ async function mountView() {
   return { wrapper, pinia }
 }
 
-function rowByTitle(wrapper, title) {
-  return wrapper.findAll('.el-table__row').find((row) => row.text().includes(title))
+async function rowByTitle(wrapper, title) {
+  await wrapper.find('.toolbar__search input').setValue(title)
+  await flushPromises()
+  return wrapper.find('.el-table__row')
 }
 
 function createApprovedAiReport(reportsStore, title = '待支付流程测试报告') {
@@ -65,12 +67,16 @@ describe('患者端我的报告（统一报告与支付）', () => {
     expect(wrapper.text()).toContain('报告总数')
     expect(wrapper.text()).toContain('待处理')
     expect(wrapper.text()).toContain('可查看')
+    expect(wrapper.find('.el-table__header').text()).toContain('问诊开始时间 / 会诊时间')
+    expect(wrapper.find('.el-table__header').text()).toContain('科室')
+    expect(wrapper.find('.el-table__body').text()).toContain('2026-12-08 09:00')
+    expect(wrapper.find('.el-table__body').text()).toContain('心血管内科')
 
-    const paid = rowByTitle(wrapper, 'AI 问诊报告 · 头晕乏力')
+    const paid = await rowByTitle(wrapper, 'AI 问诊报告 · 头晕乏力')
     expect(paid.text()).toContain('已支付，已解锁')
     expect(paid.text()).toContain('查看报告')
 
-    const pending = rowByTitle(wrapper, 'AI 问诊报告 · 胸闷气短')
+    const pending = await rowByTitle(wrapper, 'AI 问诊报告 · 胸闷气短')
     expect(pending.text()).toContain('待审核')
     expect(pending.text()).toContain('选择审核医生')
   })
@@ -79,7 +85,8 @@ describe('患者端我的报告（统一报告与支付）', () => {
     const { wrapper, pinia } = await mountView()
     const reportsStore = useReportsStore(pinia)
 
-    await rowByTitle(wrapper, 'AI 问诊报告 · 胸闷气短')
+    const pendingRow = await rowByTitle(wrapper, 'AI 问诊报告 · 胸闷气短')
+    await pendingRow
       .findAll('button')
       .find((item) => item.text() === '选择审核医生')
       .trigger('click')
@@ -112,7 +119,7 @@ describe('患者端我的报告（统一报告与支付）', () => {
     expect(order.status).toBe('pending')
     expect(billingStore.canViewReport(report, 'P20260001')).toBe(false)
 
-    const row = rowByTitle(wrapper, '支付解锁测试报告')
+    const row = await rowByTitle(wrapper, '支付解锁测试报告')
     expect(row.text()).toContain('待支付')
     await row
       .findAll('button')
@@ -147,6 +154,51 @@ describe('患者端我的报告（统一报告与支付）', () => {
     expect(drawer.text()).toContain('待审核')
     expect(drawer.text()).toContain('报告尚未完成审核与开放条件')
     expect(drawer.text()).not.toContain('医生审核意见')
+  })
+
+  it('报告列表分页展示，第二列为科室，MDT 首页显示会诊时间', async () => {
+    const { wrapper } = await mountView()
+    expect(wrapper.findAll('.el-table__row')).toHaveLength(4)
+    expect(wrapper.find('.el-pagination').exists()).toBe(true)
+
+    const mdtRow = await rowByTitle(wrapper, '胸闷待查多学科会诊报告')
+    expect(mdtRow.text()).toContain('会诊时间')
+    expect(mdtRow.text()).toContain('2026-12-07 09:40')
+    expect(mdtRow.text()).toContain('心血管内科')
+
+    await wrapper.find('.toolbar__search input').setValue('')
+    await flushPromises()
+    await wrapper.find('.btn-next').trigger('click')
+    await flushPromises()
+    expect(wrapper.findAll('.el-table__row')).toHaveLength(1)
+  })
+
+  it('选择审核医生弹窗支持按科室筛选', async () => {
+    const { wrapper, pinia } = await mountView()
+    const reportsStore = useReportsStore(pinia)
+
+    const pendingRow = await rowByTitle(wrapper, 'AI 问诊报告 · 胸闷气短')
+    await pendingRow
+      .findAll('button')
+      .find((item) => item.text() === '选择审核医生')
+      .trigger('click')
+    await flushPromises()
+
+    const dialog = wrapper.find('.el-dialog')
+    expect(dialog.find('.reviewer-filter').exists()).toBe(true)
+    const select = dialog.findComponent({ name: 'ElSelect' })
+    select.vm.$emit('update:modelValue', '心血管内科')
+    await flushPromises()
+    expect(dialog.text()).toContain('王医生')
+    expect(dialog.text()).not.toContain('孙主任')
+
+    await dialog
+      .findAll('button')
+      .find((item) => item.text() === '确认选择')
+      .trigger('click')
+    await flushPromises()
+    const report = reportsStore.getAllReports().find((item) => item.title.includes('胸闷气短'))
+    expect(report.reviewerId).toBe('D01')
   })
 
   it('不能通过其他患者的 reportId 获取内容', async () => {

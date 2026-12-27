@@ -1,5 +1,5 @@
 <script setup>
-import { computed, ref } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { ArrowRight, Search } from '@element-plus/icons-vue'
 import PageHeader from '@/components/common/PageHeader.vue'
 import StatCard from '@/components/common/StatCard.vue'
@@ -18,6 +18,8 @@ const cases = computed(() => getPatientCaseList(authStore.user?.patientId))
 const keyword = ref('')
 const statusFilter = ref('')
 const typeFilter = ref('')
+const currentPage = ref(1)
+const pageSize = 4
 const drawerVisible = ref(false)
 const activeCaseId = ref('')
 
@@ -40,6 +42,20 @@ const filteredCases = computed(() => {
 const activeCase = computed(
   () => cases.value.find((item) => item.id === activeCaseId.value) ?? null,
 )
+
+const paginatedCases = computed(() => {
+  const start = (currentPage.value - 1) * pageSize
+  return filteredCases.value.slice(start, start + pageSize)
+})
+
+watch([keyword, statusFilter, typeFilter], () => {
+  currentPage.value = 1
+})
+
+watch(filteredCases, (list) => {
+  const maxPage = Math.max(1, Math.ceil(list.length / pageSize))
+  if (currentPage.value > maxPage) currentPage.value = maxPage
+})
 
 const stats = computed(() => {
   const total = cases.value.length
@@ -165,7 +181,7 @@ function resetFilters() {
       </div>
 
       <ul v-if="filteredCases.length" class="case-list">
-        <li v-for="item in filteredCases" :key="item.id">
+        <li v-for="item in paginatedCases" :key="item.id">
           <article
             class="case-card mb-panel"
             role="button"
@@ -201,7 +217,17 @@ function resetFilters() {
         </li>
       </ul>
 
-      <div v-else class="case-empty">
+      <div v-if="filteredCases.length > pageSize" class="pagination">
+        <el-pagination
+          v-model:current-page="currentPage"
+          :page-size="pageSize"
+          :total="filteredCases.length"
+          layout="total, prev, pager, next"
+          background
+        />
+      </div>
+
+      <div v-if="!filteredCases.length" class="case-empty">
         <template v-if="!cases.length">
           <p class="case-empty__title">暂无病例记录</p>
           <p class="case-empty__desc">完成首次问诊后，诊断与随访信息会显示在这里。</p>
@@ -256,6 +282,12 @@ function resetFilters() {
   display: flex;
   flex-direction: column;
   gap: 12px;
+}
+
+.pagination {
+  display: flex;
+  justify-content: flex-end;
+  margin-top: 16px;
 }
 
 .case-card {

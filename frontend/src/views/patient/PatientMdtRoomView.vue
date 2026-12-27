@@ -6,6 +6,7 @@ import { ArrowLeft, Microphone, Mute, VideoCamera, VideoCameraFilled } from '@el
 import { participationLabels, taskStatusLabels } from '@/mock/patient/mdtCenter'
 import { useAuthStore } from '@/stores/auth'
 import { useMdtStore } from '@/stores/mdt'
+import { MDT_FEE_AMOUNT } from '@/config/medicalFees'
 
 const route = useRoute()
 const router = useRouter()
@@ -117,7 +118,7 @@ function leaveRoom() {
     <div v-else-if="!task.feeConfirmedAt" class="mb-panel room-error">
       <h2>尚未确认收费方案</h2>
       <p>
-        本次会诊方案为{{ task.feeType === 'paid' ? `收费 ¥${Number(task.feeAmount || 0).toFixed(2)}` : '免费' }}，
+        本次会诊收费固定为 ¥{{ MDT_FEE_AMOUNT.toFixed(2) }}，
         请先在会诊中心确认收费方案后再进入会诊室。
       </p>
       <el-button type="primary" plain @click="router.push('/mdt-center')">返回会诊中心</el-button>
@@ -149,7 +150,7 @@ function leaveRoom() {
         <div class="info-row">
           <span>收费方案</span>
           <strong>
-            {{ task.feeType === 'paid' ? `收费 ¥${Number(task.feeAmount || 0).toFixed(2)}` : '免费' }}
+            ¥{{ MDT_FEE_AMOUNT.toFixed(2) }}
             <el-tag
               :type="task.feeConfirmedAt ? 'success' : 'warning'"
               size="small"

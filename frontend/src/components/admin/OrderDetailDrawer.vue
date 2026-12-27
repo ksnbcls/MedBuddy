@@ -9,6 +9,7 @@ import {
 } from '@/stores/billing'
 import { useReportsStore } from '@/stores/reports'
 import { patients } from '@/mock/doctor/patients'
+import { MDT_FEE_AMOUNT } from '@/config/medicalFees'
 
 const props = defineProps({
   modelValue: { type: Boolean, default: false },
@@ -128,9 +129,9 @@ async function refundPaidOrder() {
           <el-descriptions-item label="报告审核状态">
             {{ report?.status || '—' }}
           </el-descriptions-item>
-          <el-descriptions-item label="报告费用方案">
+          <el-descriptions-item label="报告收费">
             <template v-if="order.reportType === 'mdt_consultation'">
-              {{ report?.feeType === 'paid' ? `收费 ¥${Number(report.feeAmount || 0).toFixed(2)}` : '免费' }}
+              固定收费 ¥{{ MDT_FEE_AMOUNT.toFixed(2) }}
             </template>
             <template v-else>平台统一价</template>
           </el-descriptions-item>

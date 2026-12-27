@@ -141,6 +141,7 @@ describe('患者端 AI 智能问诊', () => {
     expect(generated.reportType).toBe('ai_consultation')
     expect(generated.status).toBe('pending_review')
     expect(generated.content.summary).toContain('初步建议')
+    expect(generated.consultationStartedAt).toBeTruthy()
     expect(generated.content.advice.length).toBeGreaterThan(0)
     expect(generated.history.some((item) => item.action === 'created')).toBe(true)
     expect(window.localStorage.getItem('medbuddy:consultation-reports')).toBeNull()

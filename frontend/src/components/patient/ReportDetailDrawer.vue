@@ -56,23 +56,19 @@ const paymentState = computed(() =>
   report.value ? billingStore.paymentStateForReport(report.value) : 'not_created',
 )
 const paymentLabel = computed(() => {
-  if (paymentState.value === 'free') return '免费 MDT 报告'
   if (paymentState.value === 'not_created') return '尚未生成订单'
   return ORDER_STATUS_LABELS[paymentState.value] ?? paymentState.value
 })
 const paymentType = computed(() =>
-  paymentState.value === 'free'
+  paymentState.value === 'paid'
     ? 'success'
-    : paymentState.value === 'paid'
-      ? 'success'
-      : paymentState.value === 'pending'
-        ? 'warning'
-        : paymentState.value === 'refunded'
-          ? 'danger'
-          : 'info',
+    : paymentState.value === 'pending'
+      ? 'warning'
+      : paymentState.value === 'refunded'
+        ? 'danger'
+        : 'info',
 )
 const amountText = computed(() => {
-  if (paymentState.value === 'free') return '免费'
   const amount =
     order.value?.amount ??
     (report.value?.reportType === 'ai_consultation'
@@ -254,7 +250,7 @@ function createNewOrder() {
             ? report.returnReason || '医生已退回报告，修改后重新提交审核。退回阶段不需要支付。'
             : paymentState === 'paid'
               ? '支付已完成，但报告仍需审核通过后才能查看。'
-              : '当前可查看基本信息；完整报告内容在审核通过并满足支付/免费条件后开放。'
+              : '当前可查看基本信息；完整报告内容在审核通过并完成支付后开放。'
         "
       />
 
@@ -307,7 +303,7 @@ function createNewOrder() {
           <li>AI 问诊报告需要先选择审核医生并完成审核；没有关联医生时先发起医患关联申请。</li>
           <li>医生审核通过后，系统生成支付订单。</li>
           <li>患者支付成功后才开放完整报告；退款不会删除报告和历史订单。</li>
-          <li>MDT 免费报告在主治医生确认后直接开放；收费 MDT 报告支付成功后开放。</li>
+          <li>MDT 报告在主治医生确认最终意见后完成审核，支付成功后开放。</li>
         </ol>
       </section>
 

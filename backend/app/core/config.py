@@ -43,6 +43,15 @@ class Settings(BaseSettings):
     db_pool_recycle: int = Field(default=1800, ge=1)
     db_pool_timeout: int = Field(default=30, ge=1)
 
+    auth_token_secret: SecretStr | None = None
+    auth_token_ttl_seconds: int = Field(default=3600, ge=60, le=604800)
+    auth_token_issuer: str = "medbuddy"
+
+    llm_api_key: SecretStr | None = None
+    llm_base_url: str = "https://api.deepseek.com"
+    llm_model: str = "deepseek-chat"
+    llm_timeout_seconds: float = Field(default=60.0, gt=0, le=600)
+
     @property
     def database_url(self) -> URL:
         """Build the SQLAlchemy URL with URL.create instead of string concatenation."""

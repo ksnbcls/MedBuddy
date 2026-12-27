@@ -34,13 +34,25 @@ describe('患者端我的病例', () => {
     expect(cards[3].text()).toContain('已结案')
 
     const caseCards = wrapper.findAll('.case-card')
-    expect(caseCards).toHaveLength(5)
+    expect(caseCards).toHaveLength(4)
+    expect(wrapper.find('.el-pagination').exists()).toBe(true)
     expect(caseCards[0].text()).toContain('胸闷待查（冠心病待排）')
     expect(caseCards[0].text()).toContain('12-05')
     expect(caseCards[0].text()).toContain('2026')
     expect(caseCards[0].text()).toContain('心血管内科')
     expect(caseCards[0].text()).toContain('王医生')
     expect(caseCards[0].text()).toContain('随访中')
+  })
+
+  it('病例列表按页展示，可切换到下一页', async () => {
+    const wrapper = mountView()
+    await flushPromises()
+
+    expect(wrapper.findAll('.case-card')).toHaveLength(4)
+    await wrapper.find('.btn-next').trigger('click')
+    await flushPromises()
+    expect(wrapper.findAll('.case-card')).toHaveLength(1)
+    expect(wrapper.text()).toContain('高血压 2 级')
   })
 
   it('支持按诊断、科室或医生搜索', async () => {

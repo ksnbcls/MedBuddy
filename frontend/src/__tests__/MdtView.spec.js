@@ -51,6 +51,8 @@ describe('MdtView 会诊室（当前 AI 协作流程）', () => {
     expect(wrapper.text()).toContain('张明远')
     expect(wrapper.text()).toContain('患者信息')
     expect(wrapper.text()).toContain('会诊收费方案')
+    expect(wrapper.text()).toContain('固定收费 ¥88.00')
+    expect(wrapper.text()).not.toContain('调整收费方案')
     expect(wrapper.text()).not.toContain('阶段性总结')
     expect(wrapper.find('.mdt-summary-trigger').exists()).toBe(false)
     expect(wrapper.find('.mdt-final-trigger').exists()).toBe(false)
@@ -89,7 +91,7 @@ describe('MdtView 会诊室（当前 AI 协作流程）', () => {
     expect(wrapper.text()).toContain('审核 / 修改最终意见')
     expect(wrapper.text()).toContain('公开讨论记录')
     expect(wrapper.text()).toContain('会诊收费方案')
-    expect(wrapper.text()).toContain('已确认收费方案')
+    expect(wrapper.text()).toContain('已确认会诊收费')
   })
 
   it('刷新页面后从 Store 恢复会诊工作区和最终意见', async () => {
@@ -138,7 +140,7 @@ describe('MdtView 会诊室（当前 AI 协作流程）', () => {
     expect(wrapper.text()).toContain('确认最终意见')
   })
 
-  it('发起会诊时可选择免费/收费方案并写入统一 Store', async () => {
+  it('发起会诊时收费固定为 88 元并写入统一 Store', async () => {
     const wrapper = mountView()
     await flushPromises()
 
@@ -148,8 +150,8 @@ describe('MdtView 会诊室（当前 AI 协作流程）', () => {
       .trigger('click')
     await flushPromises()
     const dialog = wrapper.find('.el-dialog')
-    expect(dialog.text()).toContain('收费方式')
-    expect(dialog.text()).toContain('免费会诊')
+    expect(dialog.text()).toContain('会诊收费固定为 ¥88.00')
+    expect(dialog.text()).not.toContain('收费方式')
 
     await dialog.find('input[placeholder="请输入会诊主题"]').setValue('新会诊测试主题')
     await dialog
@@ -162,12 +164,7 @@ describe('MdtView 会诊室（当前 AI 协作流程）', () => {
 
     const selects = dialog.findAllComponents({ name: 'ElSelect' })
     selects[0].vm.$emit('update:modelValue', 'P20260001')
-    selects[1].vm.$emit('update:modelValue', 'paid')
-    selects[2].vm.$emit('update:modelValue', ['D02'])
-    await flushPromises()
-
-    const numberInput = dialog.findComponent({ name: 'ElInputNumber' })
-    numberInput.vm.$emit('update:modelValue', 299)
+    selects[1].vm.$emit('update:modelValue', ['D02'])
     await flushPromises()
 
     await dialog
@@ -180,8 +177,9 @@ describe('MdtView 会诊室（当前 AI 协作流程）', () => {
     const created = tasks.find((item) => item.topic === '新会诊测试主题')
     expect(created).toBeTruthy()
     expect(created.feeType).toBe('paid')
-    expect(created.feeAmount).toBe(299)
+    expect(created.feeAmount).toBe(88)
     expect(created.feeConfirmedAt).toBe('')
     expect(wrapper.text()).toContain('新会诊测试主题')
+    expect(wrapper.text()).toContain('固定收费 ¥88.00')
   })
 })

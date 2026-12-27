@@ -1,69 +1,76 @@
 # MedBuddy 前端业务盘点
 
-> 分析对象：`frontend/` 当前代码（Vue 3 + Pinia + Element Plus，Mock 数据）。
-> 分析方式：逐页阅读 `views`、`components`、`router`、`stores`、`mock`，不修改任何前端代码。
-> 分析日期：2026-12-12。
-> 说明：本文把“页面已存在但数据完全静态”的功能标记为**静态演示**；把“有 Pinia Store 或可写交互”的功能标记为**可交互 Mock**；把“菜单/客服提到但代码不存在”的功能标记为**未实现**。
+> 更新时间：2026-12-19  
+> 依据：当前 `frontend/` 源码，包括 `views`、`components`、`router`、`stores`、`mock`。  
+> 当前阶段：医生端、患者端、管理员端的 Mock 业务闭环已基本完成；未接入真实后端、支付、AI 或视频服务。  
+> 说明：本文只描述前端现状。当前数据库已通过 V002 增量迁移达到 27 张表，已包含报告审核任务、支付订单、MDT 收费/AI 协作和 ASR 字段。
 
 ---
 
 ## 1. 角色、认证与路由
 
-### 1.1 三个角色
+### 1.1 角色与菜单
 
 | 角色 key | 展示名称 | 默认首页 | 菜单数量 |
-|---|---|---|---|
+|---|---|---|---:|
 | `patient` | 患者端 | `/home` | 7 |
 | `doctor` | 医生/专家端 | `/dashboard` | 6 |
-| `admin` | 系统管理员端 | `/admin` | 6 |
+| `admin` | 系统管理员端 | `/admin` | 7 |
 
-角色与菜单唯一配置来源：`src/config/roleMenus.js`。
+菜单来源：`src/config/roleMenus.js`。
+
+管理员端菜单当前包含：
+
+1. 管理工作台
+2. 支付订单
+3. 用户管理
+4. 专家管理
+5. 角色与权限
+6. 审计日志
+7. 系统设置
 
 ### 1.2 认证流程
 
-实现位置：`src/stores/auth.js`、`src/views/auth/*`、`src/router/index.js`。
+实现位置：`stores/auth.js`、`views/auth/*`、`router/index.js`。
 
 - 演示账号：
-  - 患者：`13800002048 / 123456`（张明远，P20260001）
-  - 医生：`wang.doctor / 123456`（王医生，D01）
+  - 患者：`13800002048 / 123456`（张明远，`P20260001`）
+  - 医生：`wang.doctor / 123456`（王医生，`D01`）
   - 管理员：`admin / Admin@123456`
-- 患者可自助注册，注册后生成：
-  - `A` 开头账号；
-  - `P2026xxxx` 患者 ID；
-  - 空患者档案（无病例、报告、会诊）。
+- 患者可自助注册，自动生成账号与患者档案。
 - 验证码固定为 `123456`，仅前端校验。
-- 密码找回只允许患者/医生，管理员被禁止自助找回。
 - 会话、账号、患者档案分别写入：
   - `medbuddy:auth-session`
   - `medbuddy:auth-accounts`
   - `medbuddy:patient-profiles`
-- 路由守卫只做角色级限制；具体记录归属由页面或 Store 查询条件控制。
-- 当前没有真实 Token、刷新令牌、后端 RBAC、登录失败锁定、MFA。
+- 路由守卫只做角色级限制；具体记录归属由页面和 Store 条件控制。
+- 当前没有真实 Token、刷新令牌、后端 RBAC、登录失败锁定和 MFA。
 
 ### 1.3 路由清单
 
-| 路径 | 角色 | 页面 | 业务备注 |
+| 路径 | 角色 | 页面 | 当前业务备注 |
 |---|---|---|---|
 | `/login` `/register` `/forgot-password` | 公共 | 认证页 | 注册仅患者 |
-| `/dashboard` | doctor | 医生工作台 | 全静态看板 |
-| `/patients` | doctor | 患者管理 | 医患关系、患者详情 |
-| `/mdt` | doctor | AI 辅助会诊 | 医生 MDT 会诊室 |
-| `/report-review` | doctor | 报告审核 | 统一 AI/MDT 报告审核 |
-| `/mdt-records` | doctor | 会诊记录 | 独立静态历史记录 |
+| `/dashboard` | doctor | 医生工作台 | 仍为静态看板 |
+| `/patients` | doctor | 患者管理 | 医患关联申请、接受/拒绝、患者详情 |
+| `/mdt` | doctor | AI 辅助会诊 | 医生 MDT 会诊室、收费方案、AI 协作工作区 |
+| `/report-review` | doctor | 报告审核 | AI 审核任务流；MDT 报告仅历史查看 |
+| `/mdt-records` | doctor | 会诊记录 | 会诊纪要与完整原始对话，排除待开始会诊 |
 | `/profile` | patient/doctor | 个人中心 | 按角色渲染两套组件 |
 | `/home` | patient | 患者首页 | 静态概览 + 患者档案 |
-| `/consultation` | patient | AI 问诊 | 会话 + 报告草稿 |
-| `/mdt-center` | patient | 会诊中心 | 邀请/待参加/历史 |
-| `/mdt-room/:taskId` | patient | 患者会诊室 | 视频 Mock + 交流 + 补充资料 |
+| `/consultation` | patient | AI 问诊 | 会话、附件、结束生成报告 |
+| `/mdt-center` | patient | 会诊中心 | 收费确认、邀请/待参加/历史、报告支付状态 |
+| `/mdt-room/:taskId` | patient | 患者会诊室 | 视频 Mock、交流、补充资料、收费确认拦截 |
 | `/my-cases` | patient | 我的病例 | 静态病例记录 |
-| `/reports` | patient | 我的报告 | 统一报告，仅已发布可读 |
+| `/reports` | patient | 我的报告 | 审核医生选择、支付、报告解锁 |
 | `/my-doctors` | patient | 我的医生 | 医患关系申请/邀请 |
 | `/admin` | admin | 管理工作台 | 静态概览 |
+| `/orders` | admin | 支付订单 | 订单列表、筛选、详情、模拟退款/关闭 |
 | `/users` | admin | 用户管理 | 本地数组 CRUD |
 | `/experts-admin` | admin | 专家管理 | 入驻申请审核 |
 | `/permissions` | admin | 角色与权限 | 本地权限矩阵 |
-| `/audit-logs` | admin | 审计日志 | 静态只读日志 |
-| `/settings` | admin | 系统设置 | 本地表单 |
+| `/audit-logs` | admin | 审计日志 | 动态审计 Store + 初始静态日志 |
+| `/settings` | admin | 系统设置 | AI 报告定价、基础参数、通知、安全策略 |
 | `/cases`、`/experts` | doctor | 占位页 | 未进入菜单 |
 | `/:pathMatch(.*)*` | 登录后 | 404 | — |
 
@@ -71,655 +78,527 @@
 
 ## 2. 患者端
 
-### 2.1 登录 / 注册 / 找回密码
-
-- 登录：手机号/账号 + 密码，按角色进入首页。
-- 注册：手机号 + 验证码 + 密码；自动创建患者档案并登录。
-- 找回密码：手机号 + 验证码 + 新密码；只修改本地账号数组。
-- 没有邮箱登录、微信/第三方登录、真实短信。
-
-### 2.2 首页 `/home`
-
-组件：`views/patient/PatientHomeView.vue`  
-数据：`mock/patient/overview.js` + `mock/patient/patientData.js` + 当前患者档案。
-
-页面能力：
-
-- 问候语、当前日期；
-- 健康状态标签与说明；
-- 最近就诊、待复诊、未读报告、用药提醒 4 个统计卡；
-- 健康提示；
-- 就诊动态列表；
-- 快捷入口：AI 问诊、我的病例、我的报告；
-- 演示数据标识。
-
-数据来源与限制：
-
-- 仅预置患者 P20260001 有完整首页数据；
-- `getPatientHomeData()` 对其他患者返回 `null`；
-- “未读报告”“待复诊”“用药提醒”来自静态 Mock，不与报告 Store 或病例数据联动；
-- 无真实通知中心、用药计划、复诊预约。
-
-### 2.3 个人中心 / 健康档案 `/profile`
-
-组件：`views/patient/PatientProfileView.vue`、`PatientProfileEditDialog.vue`、`EmergencyContactEditDialog.vue`。  
-数据：`mock/patient/profile.js` + `stores/auth.js` 中的患者档案。
-
-页面能力：
-
-- 查看姓名、患者编号、性别、年龄、手机号（脱敏）、身份证（脱敏）、地址；
-- 健康档案：
-  - 血型、身高、体重；
-  - 过敏史；
-  - 慢性病；
-  - 既往病史；
-  - 手术史；
-- 紧急联系人；
-- 通知偏好：
-  - 消息提醒、报告提醒、随访提醒；
-- 隐私设置：
-  - 是否共享病历、是否允许科研使用；
-- 主题切换（深色/浅色）；
-- 编辑资料、编辑紧急联系人；
-- 修改密码弹窗（仅校验，不写账号、不真实生效）。
-
-限制：
-
-- 没有独立“健康档案”路由；
-- 编辑后写入 Pinia + localStorage，但只维护当前登录患者；
-- 身份证、手机号没有真实加密/脱敏服务；
-- 隐私开关仅存本地，不影响任何查询。
-
-### 2.4 AI 问诊 `/consultation`
+### 2.1 AI 问诊 `/consultation`
 
 组件：`views/patient/PatientConsultationView.vue`  
 数据：`mock/patient/consultation.js`、`utils/attachments.js`、`stores/reports.js`。
 
-页面能力：
+当前能力：
 
-- 快捷症状按钮；
-- 文字输入、附件选择/图片预览；
-- 发送后按固定脚本模拟：
-  1. 会诊协调智能体（主智能体）先回复“理解问题 + 调度专科”；
-  2. 专科智能体逐个回复；
-  3. 主智能体生成“阶段性小结”；
-- 可回复/追问 AI 消息（通过再次发送消息触发脚本，不是上下文理解）；
-- 结束问诊需二次确认；
-- 结束后：
-  - 取最后一条主智能体“阶段性小结”作为摘要；
-  - 取最多 3 条专科智能体消息作为建议；
-  - 创建统一 `ai_consultation` 报告，状态 `pending_review`；
-  - 跳转 `/reports`。
-
-限制（重要）：
-
-- 没有“问诊记录”实体：消息只存在当前页面内存，刷新即丢失；
-- 没有问诊记录 ID；
-- 报告 `sourceId` 是 `CONSULT-<时间戳>`，无法反查原始对话；
-- 附件只保存在内存，报告不包含附件；
-- AI 输出由关键词脚本决定，不是真实模型；
-- 医生端不会看到问诊对话，只能审核报告草稿；
-- 没有独立“问诊历史”页面，历史只能通过报告间接体现。
-
-### 2.5 我的病例 `/my-cases`
-
-组件：`views/patient/PatientCasesView.vue`、`CaseDetailDrawer.vue`。  
-数据：`mock/patient/cases.js`，通过 `getPatientCaseList()` 按 patientId 过滤。
-
-页面能力：
-
-- 病例统计：总数、待复诊、随访中、已结案；
-- 搜索：诊断、科室、医生；
-- 筛选：病例状态、就诊类型；
-- 病例列表；
-- 详情抽屉：
-  - 就诊日期、科室、接诊医生、类型、状态；
-  - 主要症状；
-  - 诊断结果；
-  - 治疗建议；
-  - 用药清单（名称、剂量、频次）；
-  - 随访记录（日期、科室、说明）。
+- 快捷症状、文字输入、图片/附件选择；
+- 脚本模拟：主智能体调度 → 专科智能体回复 → 主智能体阶段性小结；
+- 支持追问；AI 回复仍是关键词脚本，不保留上下文；
+- 结束问诊后：
+  - 取最后一条阶段性小结作为摘要；
+  - 取专科智能体意见作为建议；
+  - 根据首个专科智能体的 `role` 推导报告推荐科室；
+  - 生成统一 AI 报告，状态 `pending_review`；
+  - 跳转到 `/reports?reportId=...&selectReviewer=1`，自动打开审核医生选择。
 
 限制：
 
-- 全部为静态数据；
-- 只预置 P20260001 的病例；
-- 病例与 AI 问诊、MDT 会诊之间没有 ID 关联；
-- 没有新增/编辑病例入口；
-- 没有附件、检查报告、生命体征。
+- 仍没有前端 `AIConsultation` 主记录，问诊消息只在页面内存；
+- 报告 `sourceId` 是 `CONSULT-<时间戳>`，不能反查原始对话；
+- 附件仍只存在于内存；
+- AI 输出仍是模拟脚本；
+- 报告已生成后，患者可通过审核医生选择流程继续。
 
-### 2.6 我的医生 `/my-doctors`
+### 2.2 我的医生 `/my-doctors`
 
 组件：`views/patient/PatientDoctorsView.vue`、`DoctorCard.vue`、`DoctorProfileDrawer.vue`。  
 数据：`mock/patient/doctors.js`、`stores/doctorRelations.js`。
 
-页面能力：
+当前能力：
 
-- 四个 Tab：
-  - 我的医生；
-  - 查找医生；
-  - 我的申请；
-  - 医生邀请。
-- 医生目录按科室筛选、按姓名/编号搜索；
-- 查看医生详情：姓名、职称、科室、医院、擅长、年限、简介；
-- 患者向医生发起关联申请；
-- 撤销自己的待处理申请；
+- TAB：我的医生、查找医生、我的申请、医生邀请；
+- 按科室筛选、按姓名/编号搜索；
+- 查看医生资料；
+- 患者申请添加医生、撤销未处理申请；
 - 接受/拒绝医生邀请；
-- 显示申请/邀请状态：待审核、已接受、已拒绝、已撤销。
+- 医生接受患者关联申请后，自动触发 `reportsStore.onRelationAccepted()`；
+- 患者接受医生邀请后，也会同步处理待生成审核任务的报告。
 
 数据规则：
 
-- 医患关系唯一类型：`doctorRelations`；
 - 状态：`pending / accepted / rejected / cancelled`；
-- `initiator` 区分 `patient` / `doctor`；
-- 同一患者与医生只保留一条有效待处理/已接受关系（Store 会复用最新记录）。
+- `initiator`：`patient / doctor`；
+- 同一患者-医生只保留一条 pending/accepted 关系；
+- 医患关系 Store 已持久化，刷新后保留。
 
 限制：
 
-- 关系数据只在内存，刷新恢复种子；
 - 没有聊天/电话/预约入口；
-- 医生目录与医生账号、专家申请没有统一 ID 映射。
+- 没有解除已建立关系的 UI；
+- 医生目录与管理员专家/用户数据仍未完全统一。
 
-### 2.7 会诊中心 `/mdt-center`
+### 2.3 会诊中心 `/mdt-center`
 
 组件：`views/patient/PatientMdtCenterView.vue`。  
-数据：`stores/mdt.js` 任务、`stores/reports.js` 报告。
+数据：`stores/mdt.js`、`stores/reports.js`、`stores/billing.js`。
 
-页面能力：
+当前能力：
 
-- 三个 Tab：
-  - 会诊邀请：`participation=invited` 且 `taskStatus=scheduled`；
-  - 待参加会诊：状态 `scheduled/in_progress` 且参与状态 `accepted/joined`；
-  - 我的会诊：任务状态 `completed/cancelled`。
-- 接受邀请：`invited → accepted`，切到待参加；
-- 拒绝邀请：必须填写原因，`invited → declined`，任务保留；
+- TAB：会诊邀请、待参加会诊、我的会诊；
+- 邀请卡片展示主题、原因、主诊医生、患者参与状态、**收费方案**；
+- 患者接受邀请前必须打开收费确认弹窗；
+- 收费确认：
+  - 免费会诊需勾选“已知晓本次会诊为免费”；
+  - 收费会诊需勾选“已阅读并确认收费金额”；
+  - 确认时保存 `feeConfirmedAmount` 和 `feeConfirmedAt`；
+  - 不接受勾选不能提交；
+- 医生后续调整收费方案后，原确认失效，待参加会诊会显示“待确认收费方案”和重新确认按钮；
+- 待参加会诊未确认收费时不能进入会诊室；
 - 查看详情抽屉；
-- 进入会诊室：`accepted → joined`，跳转 `/mdt-room/:taskId`；
-- 历史会诊展示任务状态、参与状态、报告状态；
-- 只有统一报告 Store 中 `published` 才显示“查看会诊报告”；
-- 点击报告跳转 `/reports?reportId=...`；
-- 未发布显示“报告审核中/待签发/暂无已签发报告”。
+- 历史会诊展示收费方案、报告状态和支付开放状态；
+- 报告状态不再只看 `published`，而是结合：
+  - 审核是否通过；
+  - MDT 免费/收费方案；
+  - MDT 支付订单状态。
 
-限制：
+当前操作：
 
-- 任务数据以共享 Store 为准，但 Store 种子同时来自医生端和患者端两套 Mock；
-- 视频会诊为模拟；
-- 报告 `reportId` 缺失时不会回退旧 Mock 正文。
+- 报告审核完成且免费/已支付：显示“查看会诊报告”；
+- 报告审核完成但收费未支付：显示“支付并查看报告”；
+- 报告未确认：显示“报告未确认”。
 
-### 2.8 患者 MDT 会诊室 `/mdt-room/:taskId`
+### 2.4 患者 MDT 会诊室 `/mdt-room/:taskId`
 
 组件：`views/patient/PatientMdtRoomView.vue`。  
-数据：`stores/mdt.js`、`stores/reports.js`（报告不在此页展示）。
+数据：`stores/mdt.js`。
 
 进入条件：
 
-- 当前登录患者的 `patientId` 与任务 `patientId` 一致；
-- 参与状态必须是 `accepted` 或 `joined`；
-- 任务未取消、未完成。
+- 当前患者与任务患者一致；
+- 参与状态为 `accepted` 或 `joined`；
+- 必须已确认收费方案；
+- 任务未结束。
 
-页面能力：
+当前能力：
 
-- 三栏：
-  - 左：会诊主题、原因、时间、主诊医生、参与医生、任务状态、本人参与状态；
-  - 中：医生视频占位、患者本人占位、麦克风/摄像头/退出控制；
-  - 右：公开交流消息、发送文字消息、补充资料。
-- 进入时 `accepted → joined`；
-- 退出只把 `joined → accepted`，不结束 MDT；
-- 补充资料：
-  - 症状描述；
-  - 病情变化；
-  - 模拟选择附件（仅文件名）；
-  - 提交到共享 Store。
-- 任务结束后显示“会诊已结束”，禁止发送与音视频控制。
+- 展示主题、原因、时间、主诊医生、参与医生、参与状态、收费方案和确认状态；
+- 会诊室视频为模拟画面；
+- 文字消息进入共享 `publicMessages`；
+- 医生公开回复通过 Store 同步；
+- 患者可补充症状、病情变化、模拟附件名；
+- 未确认收费时显示拦截页，不允许进入；
+- 结束后禁止发消息与音视频控制。
 
 限制：
 
 - 非真实 WebRTC/麦克风/摄像头；
-- 交流消息只在内存；
-- 补充资料附件不真正上传；
-- 医生“在线”状态没有真实检测。
+- 附件不真正上传；
+- 医生和患者公开消息持久化，但原始对话/ASR 展示主要面向医生端。
 
-### 2.9 我的报告 `/reports`
+### 2.5 我的报告 `/reports`
 
-组件：`views/patient/PatientReportsView.vue`、`ReportDetailDrawer.vue`。  
-数据：`stores/reports.js` 患者安全查询接口。
+组件：`views/patient/PatientReportsView.vue`、`components/patient/ReportDetailDrawer.vue`、`components/patient/ReportReviewerDialog.vue`。  
+数据：`stores/reports.js`、`stores/billing.js`、`stores/doctorRelations.js`。
 
-页面能力：
+当前列表：
 
-- 统计：报告总数、已发布、处理中；
-- 按报告编号/标题检索；
-- 按报告类型筛选：AI 问诊 / MDT 会诊；
-- 按状态筛选：
-  - 报告审核中 `pending_review`；
-  - 医生正在审核 `reviewing`；
-  - 报告正在修改 `returned`；
-  - 审核通过待签发 `approved`；
-  - 已发布 `published`；
-- 只有 `published` 显示“查看报告”；
-- 已发布详情展示：
-  - 标题、类型、版本、签发时间、签发医生；
-  - 摘要、结构化章节、建议、结论、随访计划；
-- 未发布只显示状态和安全提示，不显示正文；
-- 支持 `/reports?reportId=...` 直达，但服务端式参数校验在前端 Store 内完成；
-- 不展示审核意见、退回原因、内部历史、AI 推理。
+- 统计：报告总数、待处理、可查看；
+- 按报告标题/编号搜索；
+- 按报告类型、审核状态筛选；
+- 展示：
+  - 报告编号；
+  - 标题；
+  - 类型；
+  - 审核医生；
+  - 审核进度；
+  - 支付状态；
+  - 金额；
+  - 创建时间；
+  - 操作。
+
+AI 报告审核医生选择：
+
+- 患者完成问诊后生成待审核报告；
+- 报告暂无审核医生时，患者可点击“选择审核医生”；
+- 如果已有 accepted 关联医生：
+  - 从已关联医生中选择；
+  - 生成 `report_review_task`，状态 `pending_accept`；
+  - 报告 `reviewerId` 指向所选医生；
+- 如果没有任何关联医生：
+  - 按报告 `department` 推荐医生；
+  - 推荐不等于自动建立医患关系；
+  - 患者选择后调用 `requestReviewer()`；
+  - 未关联时只发起 `doctor_patient_relation` 申请，报告保持 `pending_review`，不生成正式审核任务；
+  - 医生接受关联后，`onRelationAccepted()` 自动生成审核任务。
+
+更换审核医生：
+
+- 选择其他已关联医生时，旧任务标记为 `cancelled`；
+- 原任务保留在 `reviewTasks` 历史中；
+- 新任务状态 `pending_accept`；
+- 患者可以重新等待新医生接受。
+
+报告详情：
+
+- 未满足开放条件：
+  - 仅展示报告基本信息；
+  - 显示审核状态、支付状态、费用金额；
+  - 展示当前订单/等待关联/等待审核状态；
+  - 不展示正文、审核意见；
+- 满足开放条件：
+  - 展示摘要、章节、建议、结论、随访计划；
+  - 展示医生审核意见；
+- 支付：
+  - 待支付订单显示“模拟支付并解锁”；
+  - 支付成功后订单变 `paid`；
+  - 调用 `markReportAccessGranted()` 记录开放时间；
+  - 不修改报告审核状态；
+- 关闭/退款订单：
+  - 不展示正文；
+  - 页面保留报告；
+  - 支持重新生成订单。
+
+限制：
+
+- 支付仍为本地模拟；
+- 未支付时可看到基本信息与支付入口，正文服务端权限仍需后端最终校验；
+- 当前旧 `published` 状态作为历史报告兼容状态保留。
 
 ---
 
 ## 3. 医生端
 
-### 3.1 医生工作台 `/dashboard`
+### 3.1 AI 辅助会诊 / MDT 会诊室 `/mdt`
 
-组件：`views/DashboardView.vue`。  
-数据：组件内硬编码静态数组。
+组件：`views/doctor/MdtView.vue`、`MdtAiWorkspace.vue`、`MdtFinalOpinionDrawer.vue`。  
+数据：`stores/mdt.js`、`stores/reports.js`、`stores/billing.js` 及医生端 MDT Mock。
 
-页面能力：
+当前能力：
 
-- 病例总数、待处理会诊、待审核报告、今日新增病例；
-- 待办列表（会诊邀请、报告审核、病例随访、意见冲突）；
-- 会诊记录简表；
-- 演示操作提示。
-
-限制：
-
-- 全部静态，不与 MDT Store、报告 Store、患者关系联动；
-- 待办点击不会跳转；
-- 没有真实统计接口。
-
-### 3.2 患者管理 `/patients`
-
-组件：`views/doctor/PatientsView.vue`、`PatientDetailDrawer.vue`。  
-数据：`mock/doctor/patients.js`、`stores/doctorRelations.js`。
-
-页面能力：
-
-- 三个 Tab：
-  - 我的患者：已接受关系的患者；
-  - 查找患者：全部患者目录；
-  - 关联申请：收到的患者申请 + 发出的医生邀请。
-- 统计：我的患者、正常、重点关注、待随访；
-- 搜索姓名/患者编号；
-- 按患者状态筛选；
-- 邀请患者建立关联（填写留言）；
-- 接受/拒绝患者申请；
-- 撤销发出的邀请；
-- 查看患者详情：
-  - 基本资料；
-  - 过敏、慢病、病史；
-  - 当前症状；
-  - 病例摘要；
-  - MDT 记录摘要。
-
-限制：
-
-- 患者目录是独立静态 Mock，与管理员用户、认证账号没有映射；
-- 患者状态（正常/重点关注/待随访）是医生端静态字段；
-- 关系数据不持久化；
-- 医生只能看到 `currentDoctorId = D01` 的数据，没有真实登录医生切换；
-- 没有新增患者、编辑患者、删除患者能力。
-
-### 3.3 AI 辅助会诊 / MDT 会诊室 `/mdt`
-
-组件：`views/doctor/MdtView.vue` 及多个抽屉/聊天组件。  
-数据：`mock/doctor/mdtRooms.js`、`mdtWorkflow.js`、`mdtAi.js`、`mdtFinalOpinions.js`、`stores/mdt.js`、`stores/reports.js`。
-
-页面能力：
-
-- 任务下拉切换；
-- 发起会诊：
-  - 选择患者；
-  - 主题、目的、病情摘要；
-  - 会诊时间；
-  - 给患者的邀请留言；
-  - 邀请医生；
-  - 创建共享任务 + 本地任务 + 患者邀请。
-- 三栏布局：
-  - 左：医生讨论聊天；
-  - 中：模拟视频；
-  - 右：患者信息、会诊目的/主诉、AI 协作面板、专科智能体、参与医生。
-- 阶段流程（5 阶段）：
-  1. 病例整理与任务分配；
-  2. 专科独立分析；
-  3. 多方讨论与互动；
-  4. 阶段性总结；
-  5. 综合意见与医生确认。
-- 医生消息：发送文字/附件、回复某条消息、AI 追问预设回复。
-- 模拟 AI 动作：
-  - 启动病例整理/调度；
-  - 汇总专科意见；
-  - 标记分歧；
-  - 生成阶段性总结；
-  - 发起专科补充分析；
-  - 完成调度；
-  - 生成最终综合意见。
-- 阶段性总结：
-  - 模板生成；
-  - 多版本；
-  - 医生确认后进入最终意见阶段。
-- 最终综合意见：
-  - 模板生成；
-  - AI 原始版本与医生审核版本并存；
-  - 医生编辑、保存审核版本、确认锁定；
-  - 确认后才能归档。
-- 患者沟通抽屉：
-  - 患者公开消息；
-  - 医生公开回复；
-  - 患者补充资料（症状、变化、附件名）。
+- 任务选择、发起会诊：
+  - 患者、主题、目的、病情摘要、时间、邀请留言、邀请医生；
+  - **收费方式**：免费 / 收费；
+  - 收费时必须填写大于 0 的金额；
+  - 写入共享 MDT Store 并同步医生工作区。
+- 会诊进行中：
+  - 左侧讨论区、中间视频区、右侧患者/收费/主 AI/专科智能体/参与医生；
+  - 发送消息、附件、回复；
+  - 视频为 Mock；
+  - 收费方案卡片显示免费/收费、患者是否确认、确认时间、确认金额；
+  - 主治医生可“调整收费方案”；
+  - 调整后将清除患者确认，等待患者重新确认；
+  - 未确认收费时不能结束会诊（`canEnd` 校验）。
 - 结束会诊：
-  - 二次确认；
-  - 自动生成统一 MDT 报告草稿；
-  - 报告失败则任务不结束，可重试；
-  - 成功后任务 `completed`。
-- 归档：
-  - 必须已完成且最终意见已确认；
-  - 状态 `已归档`，只读；
-  - 记录归档人、时间、版本。
-- 视频区域：
-  - 麦克风/摄像头/屏幕共享/结束视频均为 Mock；
-  - 明确标注模拟。
+  - 主治医生二次确认；
+  - 不直接生成报告；
+  - 进入 `collaborationStatus=pending` 的 AI 协作工作区；
+  - 视频区不再展示，AI 协作工作区占据主区域。
+- AI 协作工作区：
+  - 六步：病例整理 → 专科独立分析 → 多方讨论 → 综合总结 → 医生审核 → 报告归档；
+  - 展示智能体、专科意见、讨论过程、冲突、修正、共识、最终报告；
+  - 提供“开始 AI 协作分析”“要求重新讨论”“审核/修改最终意见”“确认最终意见”“归档”等操作；
+  - AI 分析完成后自动创建 `mdt_final_opinion`，等待医生审核；
+  - 重新讨论会生成新轮次；旧最终意见保留版本；
+  - 最终意见确认调用 `mdtStore.confirmCollaboration()`：同时生成/确认 MDT 报告，自动完成报告审核；免费报告开放，收费报告生成订单。
+- 视频：
+  - 会诊进行中展示；
+  - 会诊结束后从 DOM 移除；
+  - 麦克风/摄像头/屏幕共享/结束会诊均为 Mock；
+  - 结束按钮仅在主治医生可操作且收费方案已确认时启用。
 
-数据双轨（重要）：
+归档：
 
-- `roomList` 是页面本地任务对象，保存 `messages/stage/summaries/dispatches/finalOpinions`；
-- `stores/mdt.js` 是共享任务/参与状态/公开消息/补充资料；
-- 两者通过 taskId、医生参与状态、公开消息和报告生成逻辑同步；
-- 新建任务会写入共享 Store，但页面仍以本地任务对象为主；
-- 页面刷新后本地消息、阶段、总结、最终意见丢失，只保留种子任务和报告。
+- 需任务已完成、最终意见已确认、报告已生成；
+- 归档后记录归档人、时间、版本，页面只读。
 
-### 3.4 报告审核 `/report-review`
+持久化与双轨：
 
-组件：`views/doctor/ReportReviewView.vue`、`ReportDetailDrawer.vue`。  
-数据：`stores/reports.js`。
+- `MdtView` 仍使用页面级 `roomList` 工作区对象保存消息、阶段、AI 分析、最终意见；
+- `mdtStore` 保存权威任务、收费、参与状态、公开消息、原始消息、补充资料；
+- `mdtStore.doctorWorkspace` 保存医生端工作区快照；
+- 页面 watcher 通过 `setDoctorWorkspace()` 把工作区同步到共享 Store，并把最终意见、消息、AI 分析同步回任务；
+- 页面刷新后会从 `mdtStore.doctorWorkspace` 恢复；如 AI 分析中刷新，会回到待启动状态，需要重新启动分析；
+- 医生端新建任务、最终意见、消息、收费信息不会因刷新丢失；
+- 刷新后收费确认状态以共享任务为准，页面不会再覆盖收费确认字段。
 
-页面能力：
+### 3.2 报告审核 `/report-review`
+
+组件：`views/doctor/ReportReviewView.vue`、`components/doctor/ReportDetailDrawer.vue`。  
+数据：`stores/reports.js`、`stores/billing.js`。
+
+当前能力：
 
 - 两个 Tab：AI 问诊报告、MDT 会诊报告；
-- 统计：待审核、审核中、待签发、已发布；
-- 搜索报告编号/标题/患者；
-- 状态筛选：全部、待审核、审核中、已通过待签发、已退回、已发布；
-- 列表字段：报告编号、标题、患者、来源、负责审核医生、更新时间、状态、操作；
-- 只显示：
-  - 当前医生负责的报告；
-  - 未认领的公共待审核报告；
-- 公共报告可认领；
+- AI 报告只展示 `reviewerId` 为当前医生的报告；
+- 不再展示公共待认领队列；
+- 列表展示审核任务状态：
+  - 待接受任务
+  - 审核中
+  - 已完成
+- 操作：
+  - 待接受：接受任务；
+  - 查看详情；
+  - 详情中可拒绝任务、通过、退回；
+  - 退回后修改并重新提交；
+- 审核通过后：
+  - AI 报告生成平台定价支付订单；
+  - 订单金额为审核当时的平台价格快照；
+  - 不生成重复订单；
+  - 不自动发布；
+- MDT Tab：
+  - 仅展示已确认或历史遗留 MDT 报告；
+  - 不提供重复审核按钮；
+  - 页面提示 MDT 报告审核已合并到主治医生最终意见确认环节；
 - 详情抽屉：
-  - 基本信息；
-  - 报告内容（摘要、章节、建议、结论、随访）；
-  - 版本历史；
-  - 审核意见；
-  - 按状态显示操作。
-- 审核流程：
-  - 开始审核 `pending_review → reviewing`；
-  - 编辑正文（版本 +1）；
-  - 审核通过 `reviewing → approved`；
-  - 退回 `reviewing → returned`，必须填原因；
-  - 重新提交 `returned → pending_review`；
-  - 签发 `approved → published`；
-  - 已发布只读。
+  - 报告信息、收费/支付状态、审核任务历史、报告版本历史；
+  - 审核意见输入；
+  - 医生拒绝审核任务、接受任务、通过、退回、重新提交；
+  - 不对 MDT 报告提供审核操作。
 
-限制：
+状态：
 
-- 报告审核页面不展示原始 AI 对话或 MDT 全过程，只展示统一报告；
-- 医生端完整查询与患者安全查询依赖前端 Store 约定；
-- 没有审核超时、通知、电子签名。
+- 报告审核状态仍为 `pending_review / reviewing / returned / approved / published`；
+- 新 AI 报告审核通过后停在 `approved`，由支付订单决定患者是否开放；
+- `published` 主要保留给历史已发布种子；
+- 审核任务状态：`pending_accept / accepted / rejected / completed / cancelled`；
+- 任务结果 `outcome`：`approved / returned`。
 
-### 3.5 会诊记录 `/mdt-records`
+### 3.3 会诊记录 `/mdt-records`
 
-组件：`views/doctor/MdtRecordsView.vue`、`MdtRecordDetailDrawer.vue`。  
-数据：`mock/doctor/records.js`（独立静态数据）。
+组件：`views/doctor/MdtRecordsView.vue`、`components/doctor/MdtRecordDetailDrawer.vue`。  
+数据：`stores/mdt.js`、`stores/reports.js`。
 
-页面能力：
+当前能力：
 
-- 统计：会诊总数、已完成、进行中；
+- 数据源改为统一 MDT Store；
+- 只展示已开始或已结束的会诊，排除 `taskStatus=scheduled`，即待开始会诊不进入记录；
 - 搜索会诊编号/主题/患者；
 - 状态筛选；
-- 详情：
-  - 患者资料；
-  - 会诊主题/主诉；
+- 两个入口：
+  - 会诊纪要；
+  - 原始对话；
+- 会诊纪要：
+  - 患者基本信息；
+  - 会诊主题及主诉；
+  - AI 整理病例摘要；
   - 参与智能体；
-  - 时间线；
-  - 智能体意见及置信度；
-  - 冲突与消解；
-  - 综合建议；
-  - 医生确认状态/意见/时间。
+  - 智能体分析意见；
+  - 意见冲突与处理；
+  - 最终综合建议；
+  - 医生确认结果；
+- 原始对话：
+  - 医生文字消息；
+  - 智能体实际公开交流；
+  - ASR 原始转写；
+  - 人工修正；
+  - 发言人；
+  - 实际发言时间 `occurredAt`；
+  - 按时间排序；
+  - 按发言人筛选；
+  - 关键字搜索；
+  - 修正文本显示原始识别文本，原始内容不被覆盖；
+  - 不展示 AI 内部思维链。
 
 限制：
 
-- 与当前 MDT Store、MdtView 任务不是同一数据源；
-- 记录 ID 与 MDT 任务 ID 有交叉但内容独立；
-- 无新增/编辑/归档操作；
-- 与报告审核没有 reportId 关联。
+- 历史 Mock `mock/doctor/records.js` 仍保留，但页面已不再依赖；
+- 记录页只做查看，不提供新增、编辑、归档；
+- 医生端本地工作区和统一 Store 的过渡性双轨仍存在。
 
-### 3.6 医生个人中心 `/profile`
+### 3.4 患者管理 `/patients`
 
-组件：`views/doctor/DoctorProfileView.vue`、`DoctorProfileEditDialog.vue`。  
-数据：`mock/doctor/profile.js`。
-
-页面能力：
-
-- 查看姓名、职称、科室、工号、入职时间、账号状态；
-- 联系方式、个人简介、擅长领域；
-- 编辑资料（本地 reactive，不持久化）；
-- 通知偏好；
-- 主题切换；
-- 修改密码（模拟）。
-
-限制：
-
-- 医生资料不来自认证账号/管理员医生目录；
-- 没有执业资质、机构、排班、多点执业信息。
+- 医患关系、我的患者、患者详情仍使用患者目录和关系 Store；
+- 医生接受/拒绝患者关联申请后：
+  - 接受：同步创建该患者待医生的 AI 报告审核任务；
+  - 拒绝：清理待审关联状态；
+- 患者目录和认证账号仍未完全统一。
 
 ---
 
 ## 4. 管理员端
 
-### 4.1 管理工作台 `/admin`
-
-组件：`views/admin/AdminDashboardView.vue`。  
-数据：`mock/admin/overview.js`（部分从 experts/auditLogs 派生）。
-
-页面能力：
-
-- 平台用户、待审核专家、医生总数、今日操作统计；
-- 系统状态（平台服务、数据库、AI 服务）；
-- 待审核专家列表；
-- 最近审计日志。
-
-限制：
-
-- 统计数字大量硬编码；
-- 系统状态为模拟；
-- 没有真实监控、告警、任务管理。
-
-### 4.2 用户管理 `/users`
-
-组件：`views/admin/AdminUsersView.vue`、`UserDetailDrawer.vue`、`UserFormDialog.vue`。  
-数据：`mock/admin/users.js`（页面本地数组）。
-
-页面能力：
-
-- 搜索姓名/编号/手机号；
-- 按角色（患者/医生/管理员）筛选；
-- 按状态（启用/禁用）筛选；
-- 新增用户；
-- 编辑用户：姓名、角色、手机号、邮箱；
-- 启用/禁用用户；
-- 查看详情；
-- 分页。
-
-限制：
-
-- 只是页面本地数组，刷新丢失；
-- 与认证账号 `A100x`、患者 `P2026xxxx`、医生 `D0x` 没有关联；
-- 新增用户不会创建登录账号；
-- 没有重置密码、角色权限绑定、批量操作。
-
-### 4.3 专家管理 `/experts-admin`
-
-组件：`views/admin/AdminExpertsView.vue`、`ExpertReviewDrawer.vue`。  
-数据：`mock/admin/experts.js`。
-
-页面能力：
-
-- 搜索专家/机构/科室；
-- 按状态筛选：待审核/已入驻/已驳回；
-- 查看申请详情：职称、机构、科室、年限、擅长领域；
-- 通过/驳回入驻申请；
-- 记录审核时间。
-
-限制：
-
-- 静态本地数据；
-- 专家申请与医生目录、认证医生账号没有关联；
-- 没有资质附件、证书编号、审核意见。
-
-### 4.4 角色与权限 `/permissions`
-
-组件：`views/admin/AdminPermissionsView.vue`。  
-数据：`mock/admin/permissions.js`。
-
-页面能力：
-
-- 角色：患者、医生/专家、管理员；
-- 模块：患者档案、病例管理、AI 会诊、会诊报告、会诊记录、用户管理、专家管理、权限配置、审计日志、系统设置；
-- 操作：查看、新增、编辑、删除、审核；
-- 勾选/取消权限；
-- 恢复默认；
-- 保存（仅提示，不提交）。
-
-限制：
-
-- 权限矩阵只在前端内存；
-- 不与路由守卫/按钮权限联动；
-- 没有角色自定义、数据范围权限。
-
-### 4.5 审计日志 `/audit-logs`
-
-组件：`views/admin/AdminAuditLogsView.vue`、`AuditLogDetailDrawer.vue`。  
-数据：`mock/admin/auditLogs.js`。
-
-页面能力：
-
-- 搜索操作人/对象/动作；
-- 按模块、结果筛选；
-- 分页；
-- 查看详情：时间、操作人、角色、模块、对象、IP、结果。
-
-限制：
-
-- 日志全部静态；
-- 没有真实操作留痕；
-- 没有导出、时间范围、风险等级。
-
-### 4.6 系统设置 `/settings`
+### 4.1 系统设置 `/settings`
 
 组件：`views/admin/AdminSettingsView.vue`。  
-数据：`mock/admin/settings.js`。
+数据：`mock/admin/settings.js`、`stores/billing.js`、`stores/audit.js`。
 
-页面能力：
+当前能力：
 
-- 基础参数：平台名称、会诊超时、报告审核时限、维护模式；
-- 通知配置：专家申请、报告超时、系统告警、每周摘要；
-- 安全策略：登录失败锁定次数、密码有效期、强制 MFA；
-- 保存/恢复默认（仅提示）。
+- 基础参数、通知配置、安全策略保留；
+- 新增 AI 问诊报告定价：
+  - 显示当前统一价格（默认 `¥19.90`）；
+  - 调整前二次确认；
+  - 只影响后续新订单；
+  - 已生成订单金额不变；
+  - 保存价格和审计日志；
+  - 医生端没有修改入口；
+- 其他基础、通知、安全设置仍只做前端本地保存，不真正作用于业务。
 
-限制：
+### 4.2 支付订单 `/orders`
 
-- 仅本地内存；
-- 配置不作用于实际业务；
-- 没有配置版本、审计。
+组件：`views/admin/AdminOrdersView.vue`、`components/admin/OrderDetailDrawer.vue`。  
+数据：`stores/billing.js`、`stores/reports.js`。
 
-### 4.7 管理员端缺失功能
+当前能力：
 
-以下在需求描述中被提及，但当前代码/路由/菜单中不存在：
+- 统计：订单总数、已支付、待支付、已退款；
+- 列表字段：订单编号、患者、报告类型、报告编号、金额、状态、创建时间、支付时间；
+- 筛选：报告类型、订单状态、日期范围、关键词；
+- 订单详情：
+  - 订单号、状态、金额、金额来源；
+  - 创建/支付/关闭/退款时间；
+  - 支付渠道、交易号；
+  - 报告编号、标题、审核状态、收费方案；
+  - 患者信息；
+- 模拟关闭未支付订单；
+- 模拟退款；
+- 退款/关闭只修改订单，不删除报告和历史订单；
+- 订单金额快照不受后续价格调整影响。
 
-- 会诊任务管理；
-- 医疗报告管理；
-- 医生管理独立页面（只有用户管理里的医生角色 + 专家管理）；
-- 患者管理独立页面（只有用户管理里的患者角色）；
-- 科室/机构管理；
-- 系统监控/模型配置/通知模板管理。
+### 4.3 审计日志 `/audit-logs`
 
-> 不能把这些缺失功能当作已经实现来设计数据库；可以在后端需求中列为待确认扩展。
+组件：`views/admin/AdminAuditLogsView.vue`、`AuditLogDetailDrawer.vue`。  
+数据：`stores/audit.js` + `mock/admin/auditLogs.js` 初始种子。
+
+当前能力：
+
+- 初始种子日志；
+- 动态写入报告审核、报告开放、支付订单创建/支付/关闭/退款、价格调整、MDT 收费确认等日志；
+- 搜索、模块筛选、结果筛选、分页、详情；
+- 审计 Store 已持久化，刷新保留；
+- 没有真实后端操作日志、登录 IP、不可篡改存储。
+
+### 4.4 其他管理员页面
+
+- 用户管理、专家管理、角色权限仍为本地 Mock 操作；
+- 仍不存在机构/科室管理、MDT 任务管理、报告管理、医生/患者独立管理页面；
+- 管理员端没有真正影响认证、业务 Store 或 RBAC。
 
 ---
 
-## 5. 前端状态与 Mock 数据源
+## 5. 前端 Store、持久化与数据源
 
-| Store / Mock | 主要用途 | 持久化 | 主要使用页面 |
+| Store | 主要用途 | 持久化 | 主要使用页面 |
 |---|---|---|---|
-| `stores/auth.js` | 登录、注册、会话、患者档案 | localStorage | 全部页面 |
-| `stores/app.js` | 主题、侧边栏 | localStorage | 布局/个人中心 |
+| `stores/auth.js` | 登录、注册、会话、患者档案 | 是 | 全部页面 |
+| `stores/app.js` | 主题、侧边栏 | 是 | 布局/个人中心 |
 | `stores/role.js` | 角色菜单 | 否 | 侧边栏/个人中心 |
-| `stores/doctorRelations.js` | 医患关系申请/邀请 | 否 | 患者我的医生、医生患者管理、报告默认审核人 |
-| `stores/mdt.js` | MDT 任务、参与状态、公开消息、补充资料、报告生成 | 否 | 患者会诊中心/会诊室、医生 MDT |
-| `stores/reports.js` | 统一报告、审核状态机、发布、历史 | localStorage `medbuddy:report-store-v2` | 医生报告审核、患者报告、MDT |
+| `stores/doctorRelations.js` | 医患关系申请/邀请 | 是 | 我的医生、患者管理、AI 报告审核医生选择 |
+| `stores/mdt.js` | MDT 任务、收费、参与状态、公开消息、原始消息、补充资料、工作区、AI 分析、最终意见 | 是 | 医生 MDT、会诊记录、患者会诊中心/会诊室 |
+| `stores/reports.js` | 统一报告、审核任务历史、审核状态、报告内容、历史记录 | 是 | 医生审核、患者报告、MDT |
+| `stores/billing.js` | AI 报告平台价格、订单、金额快照、订单状态 | 是 | 患者报告支付、管理员订单/设置 |
+| `stores/audit.js` | 审计日志 | 是 | 管理员审计 |
 | `mock/patient/consultation.js` | 患者 AI 问诊脚本 | 静态 | 患者 AI 问诊 |
-| `mock/doctor/mdtRooms.js` | 医生 MDT 任务/消息/医生 | 静态 | 医生 MDT |
-| `mock/doctor/mdtAi.js` | 医生 AI 协作面板 | 静态 | 医生 MDT |
+| `mock/doctor/mdtRooms.js` | 医生 MDT 初始任务/消息/医生 | 静态 | 医生 MDT |
+| `mock/doctor/mdtAi.js` | 医生 AI 协作面板初始内容 | 静态 | 医生 MDT |
 | `mock/doctor/mdtWorkflow.js` | 阶段总结模板/种子 | 静态 | 医生 MDT |
 | `mock/doctor/mdtFinalOpinions.js` | 最终意见种子/模板 | 静态 | 医生 MDT |
-| `mock/doctor/records.js` | 会诊记录 | 静态 | 医生会诊记录 |
-| `mock/doctor/reports.js` | 历史 MDT 报告种子 | 静态 | 仅被统一报告种子迁移引用 |
-| `mock/patient/reports.js` | 历史患者报告种子 | 静态 | 仅被统一报告种子迁移引用 |
+| `mock/doctor/mdtCollaboration.js` | AI 协作模拟过程 | 静态 | 医生 MDT |
+| `mock/doctor/records.js` | 旧会诊记录 | 静态 | 当前页面已不使用 |
+| `mock/doctor/reports.js` | 历史 MDT 报告种子 | 静态 | 统一报告种子 |
+| `mock/patient/reports.js` | 历史患者报告种子 | 静态 | 统一报告种子 |
 | `mock/patient/mdtCenter.js` | 患者 MDT 任务种子/标签 | 静态 | 患者会诊中心/会诊室、MDT Store |
-| `mock/patient/cases.js` | 患者病例 | 静态 | 患者我的病例 |
-| `mock/patient/overview.js` | 患者首页 | 静态 | 患者首页 |
-| `mock/patient/doctors.js` | 医生目录 | 静态 | 患者我的医生、医生 MDT |
-| `mock/doctor/patients.js` | 医生患者目录 | 静态 | 医生患者管理/MDT/记录 |
-| `mock/admin/*` | 管理员各页数据 | 静态/页面本地 | 管理端 |
+| `mock/admin/*` | 管理员静态数据 | 页面本地/静态 | 管理端 |
 
-### 5.1 关键数据流
+### 5.1 持久化键
 
-- 登录：auth Store → 路由守卫 → 页面 `patientId`/`doctorId`。
-- AI 问诊：页面消息（内存）→ `reportsStore.addConsultationReport()` → 统一报告。
-- MDT：页面本地任务 + `mdtStore` 共享任务 → 完成时 `reportsStore.generateMdtReportDraft()` → 统一报告。
-- 报告审核：医生页面 → `reportsStore` 状态机 → 患者安全查询。
-- 医患关系：患者/医生页面 → `doctorRelations` Store → 医生患者列表/报告默认审核人。
-- 管理员：各页面本地数组/静态 Mock，不进入业务 Store（权限/审计/设置均不生效）。
+```text
+medbuddy:auth-session
+medbuddy:auth-accounts
+medbuddy:patient-profiles
+medbuddy:theme
+medbuddy:sidebar-collapsed
+medbuddy:report-store-v3
+medbuddy:billing-store-v1
+medbuddy:mdt-store-v1
+medbuddy:doctor-relations-v1
+medbuddy:audit-store-v1
+```
+
+### 5.2 MDT Store 内部结构
+
+`stores/mdt.js` 持久化：
+
+- `tasks`：权威任务集合；
+- `publicMessages`：医患/医生公开消息；
+- `rawMessages`：医生、智能体公开交流、ASR 原始转写、人工修正；
+- `patientSupplements`：患者补充资料；
+- `doctorWorkspace`：医生端页面工作区快照，包含消息、AI 分析、最终意见等；
+- `doctorWorkspace` 中可恢复字段会同步回 `tasks`，但费用字段以 `tasks` 为准，避免页面旧值覆盖患者确认结果。
+
+### 5.3 数据流
+
+```text
+登录
+  → authStore
+  → 路由角色守卫
+  → 页面 patientId / doctorId
+
+AI 问诊
+  → 患者页面消息（内存）
+  → reportsStore.addConsultationReport()
+  → 待审核 AI 报告
+  → 患者选择审核医生
+  → doctorRelationsStore + reportsStore
+  → 医生接受审核任务
+  → reportsStore.approveReport()
+  → billingStore.ensureOrderForReport()
+  → 患者模拟支付
+  → reportsStore.markReportAccessGranted()
+  → 患者完整报告
+
+MDT
+  → MdtView 工作区 + mdtStore 权威任务
+  → 患者收费确认
+  → MdtView 结束会诊 / AI 协作
+  → mdtStore.confirmCollaboration()
+  → reportsStore.completeMdtReview()
+  → billingStore（收费时）/ 免费直接开放
+  → 患者报告支付与查看
+
+管理员
+  → billingStore.setAiReportPrice()
+  → 后续新订单使用新价格
+  → AdminOrdersView 查询订单
+  → billingStore.payOrder / refundOrder / closeOrder
+  → auditStore 动态留痕
+```
 
 ---
 
-## 6. 前端已实现 / 半实现 / 未实现汇总
+## 6. 当前实现状态汇总
 
 | 能力 | 状态 | 说明 |
 |---|---|---|
-| 登录/注册/找回密码 | 可交互 Mock | localStorage，无后端 |
+| 登录/注册/找回密码 | 可交互 Mock | localStorage，无真实认证 |
 | 患者健康档案编辑 | 可交互 Mock | 仅当前患者，localStorage |
-| AI 问诊对话 | 可交互 Mock | 脚本驱动，内存会话 |
-| AI 问诊历史 | 未实现 | 无 consultation 记录 |
-| AI 问诊报告 | 可交互 Mock | 统一报告，pending_review |
+| AI 问诊对话 | 可交互 Mock | 脚本驱动，消息仍为页面内存 |
+| AI 问诊历史 | 未实现 | 无前端 AI consultation 主记录 |
+| AI 问诊报告 | 已实现 Mock 闭环 | 生成、选医生、审核任务、支付、解锁 |
+| 医患关系申请/邀请 | 可交互 Mock | Store 已持久化 |
 | 患者病例 | 静态演示 | 只读 |
-| 患者报告 | 可交互 | 统一 Store，published 权限 |
-| 患者 MDT 邀请/接受/拒绝 | 可交互 | 共享 Store，内存 |
-| 患者 MDT 会诊室 | 可交互 Mock | 视频 Mock、公开交流、补充资料 |
-| 医患关系申请/邀请 | 可交互 | 内存 Store |
-| 医生工作台 | 静态演示 | 不联动 |
-| 医生患者管理 | 可交互 | 关系 Store + 静态患者目录 |
-| 医生 MDT 会诊室 | 可交互 Mock | 页面本地工作流 + 共享参与状态 |
-| 医生 AI 多智能体协作 | 静态/Mock | 模板与预设脚本 |
-| 医生报告审核 | 可交互 | 统一 Store 状态机 |
-| 医生会诊记录 | 静态演示 | 与 MDT Store 分离 |
-| 管理员用户管理 | 本地可交互 | 不连认证 |
-| 管理员专家审核 | 本地可交互 | 不连医生目录 |
-| 管理员权限 | 本地可交互 | 不生效 |
-| 管理员审计 | 静态 | 不真实记录 |
-| 管理员系统设置 | 本地可交互 | 不生效 |
-| 管理员 MDT/报告管理 | 未实现 | 无路由/页面 |
+| 患者报告 | 已实现 Mock 闭环 | 审核状态、支付状态、报告访问分离 |
+| 患者 MDT 收费确认 | 可交互 Mock | 免费/收费均需明确勾选 |
+| 患者 MDT 会诊室 | 可交互 Mock | 收费确认拦截、公开消息、补充资料 |
+| 医生 MDT 会诊室 | 可交互 Mock | 收费、AI 协作、最终意见、自动报告审核、归档 |
+| 医生报告审核 | 已实现 Mock 闭环 | AI 审核任务分配、接受/拒绝/通过/退回 |
+| 医生会诊记录 | 已实现 Mock | 纪要与原始对话、ASR、发言人筛选、关键字搜索 |
+| 管理员 AI 报告定价 | 已实现 Mock | 调价确认、订单快照、审计 |
+| 管理员支付订单 | 已实现 Mock | 列表、筛选、详情、退款/关闭 |
+| 管理员审计 | 动态 Mock | 业务操作写入，Store 已持久化 |
+| 管理员用户/专家/权限 | 本地可交互 | 未与认证和业务 Store 真正联动 |
+| 医生工作台/患者首页 | 部分静态 | 统计和部分卡片未与业务 Store 实时联动 |
+| 通知中心 | 未实现 | 仅有偏好/静态未读数 |
 | 真实 WebRTC/音视频 | 未实现 | 仅 UI Mock |
 | 真实文件上传 | 未实现 | 本地对象 URL/文件名 |
-| 通知中心 | 未实现 | 仅偏好与静态未读数 |
+| 真实支付 | 未实现 | 本地模拟订单与支付 |
+| 真实 AI | 未实现 | 模板/关键词模拟 |
 
 ---
 
-## 7. 前端代码中明显的数据问题
+## 7. 仍存在的数据与实现问题
 
-1. **多套人员 ID**：账号 `A100x`、患者 `P2026xxxx`、医生 `D0x`、管理员用户 `U100x`、专家申请 `E-2026-xxx` 之间没有显式映射。
-2. **多套 MDT 任务源**：`mdtRooms.js`、`patientMdtCenter.js`、`records.js`、`patients.js.mdtRecords` 各自保存会诊摘要。
-3. **医生工作台静态**：统计和待办没有连接 MDT/报告 Store。
-4. **会诊记录与 MDT 任务分离**：同一业务存在两个历史列表。
-5. **报告种子迁移遗留**：统一报告从旧 Mock 生成；旧 Mock 文件仍作为种子依赖。
-6. **患者首页未读报告/复诊**：静态数字与统一报告/病例无关联。
-7. **通知偏好无实际通知**：设置项不影响任何消息。
-8. **管理员数据与业务账号脱节**：用户管理、专家管理、医生目录、认证账号互不映射。
-9. **文件附件只在浏览器临时存在**：刷新后 URL/内容不可用。
-10. **报告与原始问诊/MDT 过程关联不完整**：AI 报告仅有生成的时间戳 sourceId；MDT 报告已通过 taskId 关联，但历史报告存在无对应任务的情况。
+1. **AI 问诊没有前端主记录**：问诊消息和附件仍只存在于页面内存，报告只能通过 `CONSULT-<时间戳>` 近似关联。
+2. **MDT 医生工作区为过渡性双轨**：`mdtStore.tasks` 与 `mdtStore.doctorWorkspace` 同时保存工作区数据，已做同步，但后续应统一到服务端任务详情接口。
+3. **MDT 报告审核规则切换后的历史数据**：新 MDT 报告由最终意见确认自动审核；旧种子中待审核 MDT 报告仅作为历史数据展示，不参与新审核队列。
+4. **多套人员 ID**：认证账号 `A`、患者 `P`、医生 `D`、管理员用户 `U`、专家申请 `E` 仍未统一映射。
+5. **报告状态兼容**：新 AI/MDT 报告审核通过后不强制进入 `published`；患者开放由审核状态 + 支付/免费条件决定，旧 `published` 作为兼容状态保留。
+6. **订单和支付为本地模拟**：没有真实支付渠道、支付回调、交易明细、对账和退款接口。
+7. **审计日志是本地 Store**：动态日志只覆盖前端 Store 操作，未代表真实后端操作；刷新后由本地持久化保存。
+8. **管理员域仍未完全接入业务**：用户管理、专家审核、权限矩阵仍是页面数据，未驱动认证、医生目录或 RBAC。
+9. **工作台/首页统计仍有静态 Mock**：医生工作台、患者首页未完全从业务 Store 计算。
+10. **附件仍是临时对象**：AI 问诊附件、MDT 消息附件、患者补充资料均无真实文件存储。

@@ -1,0 +1,69 @@
+{
+  "id": "chest_tightness",
+  "name": "胸闷",
+  "description": "围绕反复胸闷、气短等症状进行动态信息采集的问诊规则。",
+  "keywords": ["胸闷", "气短", "胸口闷", "憋气"],
+  "topics": [
+    {
+      "key": "onset_course",
+      "label": "起病时间与病程",
+      "guidance": "确认胸闷首次出现的时间以及目前持续了多久。",
+      "required": true,
+      "completion": {
+        "symptom_fields": ["duration"]
+      }
+    },
+    {
+      "key": "frequency",
+      "label": "发作频率",
+      "guidance": "确认胸闷发作的频率或持续时间模式。",
+      "required": true,
+      "completion": {
+        "note_tags": ["频率"]
+      }
+    },
+    {
+      "key": "severity",
+      "label": "严重程度",
+      "guidance": "确认胸闷的严重程度以及对活动的影响。",
+      "required": true,
+      "completion": {
+        "symptom_fields": ["severity"]
+      }
+    },
+    {
+      "key": "associated_symptoms",
+      "label": "伴随症状",
+      "guidance": "确认是否伴随胸痛、呼吸困难、头晕、晕厥、出汗等；明确否认也要记录。",
+      "required": true,
+      "completion": {
+        "note_tags": ["伴随症状"]
+      }
+    },
+    {
+      "key": "triggers_relievers",
+      "label": "诱因与缓解因素",
+      "guidance": "确认活动、情绪、体位等诱因或缓解因素；明确否认也要记录。",
+      "required": true,
+      "completion": {
+        "note_tags": ["诱因", "缓解因素"]
+      }
+    },
+    {
+      "key": "medical_history",
+      "label": "相关既往病史",
+      "guidance": "确认相关心肺疾病、慢性病、既往检查或手术史；患者明确否认也要记录。",
+      "required": true,
+      "completion": {
+        "reported_list_fields": ["medical_history"]
+      }
+    }
+  ],
+  "red_flag_hints": [
+    "持续性或压榨样胸痛",
+    "静息时或轻微活动即明显呼吸困难",
+    "晕厥、意识改变或明显头晕",
+    "伴大汗、恶心或濒死感",
+    "症状突然加重且不能缓解"
+  ]
+}

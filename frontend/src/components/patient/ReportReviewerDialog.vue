@@ -17,6 +17,7 @@ const emit = defineEmits(['update:modelValue', 'updated'])
 const reportsStore = useReportsStore()
 const relationsStore = useDoctorRelationsStore()
 const selectedDoctorId = ref('')
+const departmentFilter = ref('')
 
 const visible = computed({
   get: () => props.modelValue,
@@ -36,6 +37,14 @@ const recommendedDoctors = computed(() => {
 })
 const candidates = computed(() =>
   acceptedDoctors.value.length ? acceptedDoctors.value : recommendedDoctors.value,
+)
+const departmentOptions = computed(() => [
+  ...new Set(candidates.value.map((doctor) => doctor.department).filter(Boolean)),
+])
+const visibleCandidates = computed(() =>
+  departmentFilter.value
+    ? candidates.value.filter((doctor) => doctor.department === departmentFilter.value)
+    : candidates.value,
 )
 const hasAcceptedRelation = computed(() => acceptedDoctors.value.length > 0)
 const selectedDoctor = computed(() => getDoctorById(selectedDoctorId.value))
@@ -66,6 +75,7 @@ watch(
   () => [props.modelValue, props.reportId],
   () => {
     if (!props.modelValue) return
+    departmentFilter.value = ''
     selectedDoctorId.value =
       activeTask.value?.doctorId ||
       report.value?.preferredReviewerId ||
@@ -75,8 +85,10 @@ watch(
   { immediate: true },
 )
 
-watch(candidates, (list) => {
-  if (!selectedDoctorId.value && list.length) selectedDoctorId.value = list[0].id
+watch(visibleCandidates, (list) => {
+  if (!list.some((doctor) => doctor.id === selectedDoctorId.value)) {
+    selectedDoctorId.value = list[0]?.id || ''
+  }
 })
 
 async function confirmSelection() {
@@ -182,9 +194,26 @@ async function confirmSelection() {
         description="以下为系统按问诊涉及科室推荐的医生。推荐不代表自动建立医患关系，选择后需要医生接受您的关联申请，才会生成正式审核任务。"
       />
 
-      <section v-if="candidates.length" class="doctor-options">
+      <div v-if="candidates.length" class="reviewer-filter">
+        <span class="reviewer-filter__label">按科室筛选</span>
+        <el-select
+          v-model="departmentFilter"
+          class="reviewer-filter__select"
+          placeholder="全部科室"
+          clearable
+        >
+          <el-option
+            v-for="department in departmentOptions"
+            :key="department"
+            :label="department"
+            :value="department"
+          />
+        </el-select>
+      </div>
+
+      <section v-if="visibleCandidates.length" class="doctor-options">
         <button
-          v-for="doctor in candidates"
+          v-for="doctor in visibleCandidates"
           :key="doctor.id"
           type="button"
           class="doctor-option"
@@ -266,6 +295,25 @@ async function confirmSelection() {
   margin: 4px 0 0;
   font-size: 12px;
   color: var(--mb-text-muted);
+}
+
+.reviewer-filter {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  padding: 10px 12px;
+  background-color: var(--mb-surface-muted);
+  border-radius: var(--mb-radius-control);
+}
+
+.reviewer-filter__label {
+  flex: none;
+  font-size: 12px;
+  color: var(--mb-text-secondary);
+}
+
+.reviewer-filter__select {
+  flex: 1;
 }
 
 .doctor-options {

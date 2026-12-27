@@ -9,6 +9,7 @@ import router from '../router'
 import { useAuthStore } from '../stores/auth'
 import { useMdtStore } from '../stores/mdt'
 import { useReportsStore } from '../stores/reports'
+import { useBillingStore } from '../stores/billing'
 
 if (typeof window !== 'undefined') {
   window.scrollTo = () => {}
@@ -60,7 +61,7 @@ describe('患者端会诊中心', () => {
     await flushPromises()
     expect(wrapper.text()).toContain('患者参与：已参加')
     expect(wrapper.text()).toContain('报告状态：暂无报告')
-    expect(wrapper.text()).toContain('收费方案：免费')
+    expect(wrapper.text()).toContain('收费方案：¥88.00')
   })
 
   it('接受邀请前必须确认收费方案', async () => {
@@ -75,7 +76,7 @@ describe('患者端会诊中心', () => {
 
     const dialog = wrapper.find('.el-dialog')
     expect(dialog.exists()).toBe(true)
-    expect(dialog.text()).toContain('¥199.00')
+    expect(dialog.text()).toContain('¥88.00')
     expect(dialog.text()).toContain('我已阅读并确认本次会诊收费')
     expect(
       useMdtStore(pinia).getTask('PMDT-20261212-01').participation,
@@ -92,7 +93,7 @@ describe('患者端会诊中心', () => {
     expect(
       useMdtStore(pinia).getTask('PMDT-20261212-01').participation,
     ).toBe('accepted')
-    expect(useMdtStore(pinia).getTask('PMDT-20261212-01').feeConfirmedAmount).toBe(199)
+    expect(useMdtStore(pinia).getTask('PMDT-20261212-01').feeConfirmedAmount).toBe(88)
     expect(wrapper.text()).toContain('已接受')
   })
 
@@ -131,11 +132,12 @@ describe('患者端会诊中心', () => {
     pushSpy.mockRestore()
   })
 
-  it('仅已签发报告可查看，未签发报告禁用', async () => {
+  it('仅审核通过并支付的报告可查看，未签发报告禁用', async () => {
     const { wrapper, pinia } = mountView()
     await flushPromises()
     const mdtStore = useMdtStore(pinia)
     const reportsStore = useReportsStore(pinia)
+    const billingStore = useBillingStore(pinia)
     mdtStore.completeTask('MDT-20261205-01')
     const reportId = mdtStore.getTask('MDT-20261205-01').reportId
     reportsStore.startReview(reportId, { actorId: 'D01', actorName: '王医生' })
@@ -148,11 +150,14 @@ describe('患者端会诊中心', () => {
       actorId: 'D01',
       actorName: '王医生',
     })
+    const order = billingStore.getLatestOrderForReport(reportId)
+    billingStore.payOrder(order.id)
+    reportsStore.markReportAccessGranted(reportId, order.paidAt, { actorName: '患者' })
     await switchTab(wrapper, '我的会诊')
     await flushPromises()
 
     const approved = cardByTopic(wrapper, '反复胸痛伴气短：冠心病风险评估')
-    expect(approved.text()).toContain('免费开放')
+    expect(approved.text()).toContain('已支付，已开放')
     const reportButton = approved
       .findAll('button')
       .find((item) => item.text() === '查看会诊报告')
