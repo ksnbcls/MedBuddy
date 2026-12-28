@@ -46,6 +46,16 @@ async function handleLogin() {
     loading.value = false
   }
 }
+
+function handlePreviewLogin() {
+  try {
+    authStore.loginPreview({ account: form.account, password: form.password })
+    ElMessage.success('已进入本地 Mock 预览')
+    router.push(authStore.homePath)
+  } catch (error) {
+    ElMessage.error(error.message)
+  }
+}
 </script>
 
 <template>
@@ -98,9 +108,9 @@ async function handleLogin() {
       <RouterLink class="auth-link" to="/register">注册患者账号</RouterLink>
     </p>
 
-    <div class="demo-box">
+    <div v-if="authStore.previewAvailable" class="demo-box">
       <div class="demo-box__head">
-        <span>演示账号</span>
+        <span>本地 Mock 账号</span>
         <span>点击可自动填充</span>
       </div>
       <button
@@ -114,7 +124,18 @@ async function handleLogin() {
         <span class="demo-account__main">{{ item.account }} / {{ item.password }}</span>
         <span class="demo-account__desc">{{ item.description }}</span>
       </button>
-      <p class="demo-box__note">仅用于本地演示，请勿使用真实密码。</p>
+      <p class="demo-box__note">
+        Mock 预览不调用后端，仅用于开发环境页面调试；正式登录仍使用上方按钮。
+      </p>
+      <el-button
+        class="demo-box__preview"
+        size="small"
+        type="info"
+        plain
+        @click="handlePreviewLogin"
+      >
+        使用已填账号进入 Mock 预览
+      </el-button>
     </div>
   </AuthLayout>
 </template>
@@ -236,5 +257,10 @@ async function handleLogin() {
   margin: 8px 0 0;
   font-size: 10px;
   color: var(--mb-text-muted);
+}
+
+.demo-box__preview {
+  width: 100%;
+  margin-top: 10px;
 }
 </style>

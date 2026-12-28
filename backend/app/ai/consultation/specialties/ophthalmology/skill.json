@@ -1,0 +1,107 @@
+{
+  "id": "ophthalmology",
+  "name": "眼科问诊",
+  "description": "眼科专科 Agent 使用的眼痛、眼红、视力变化等眼部问题动态问诊规则。",
+  "keywords": [
+    "眼痛",
+    "眼疼",
+    "眼红",
+    "眼部",
+    "眼睛",
+    "眼睛红",
+    "眼睛痛",
+    "视物模糊",
+    "视力下降",
+    "视力模糊",
+    "畏光",
+    "流泪",
+    "眼痒",
+    "眼屎",
+    "眼部分泌物",
+    "异物感",
+    "眼外伤",
+    "眼睛受伤",
+    "眼睑",
+    "结膜",
+    "角膜",
+    "青光眼",
+    "白内障",
+    "飞蚊",
+    "闪光感",
+    "视野缺损",
+    "复视",
+    "眼胀"
+  ],
+  "topics": [
+    {
+      "key": "onset_course",
+      "label": "起病时间与病程",
+      "guidance": "确认眼部症状何时开始、突然还是逐渐出现，以及目前持续多久。",
+      "required": true,
+      "completion": {
+        "symptom_fields": ["duration"]
+      }
+    },
+    {
+      "key": "laterality",
+      "label": "单眼或双眼受累",
+      "guidance": "确认是左眼、右眼还是双眼，以及两侧症状是否相同。",
+      "required": true,
+      "completion": {
+        "note_tags": ["侧别"]
+      }
+    },
+    {
+      "key": "visual_symptoms",
+      "label": "视力变化",
+      "guidance": "确认视力是否下降、视物模糊、复视、视野缺损或出现闪光感、飞蚊。",
+      "required": true,
+      "completion": {
+        "note_tags": ["视力变化"]
+      }
+    },
+    {
+      "key": "pain_redness",
+      "label": "眼痛与眼红",
+      "guidance": "确认眼痛、眼红、畏光、流泪、眼睑肿胀以及疼痛是否随眼球转动加重。",
+      "required": true,
+      "completion": {
+        "note_tags": ["眼痛眼红"]
+      }
+    },
+    {
+      "key": "discharge_associated",
+      "label": "分泌物与伴随症状",
+      "guidance": "确认眼部分泌物性状、异物感，以及是否伴随头痛、恶心、呕吐或发热。",
+      "required": true,
+      "completion": {
+        "note_tags": ["分泌物与伴随症状"]
+      }
+    },
+    {
+      "key": "triggers_injury",
+      "label": "诱因与眼外伤",
+      "guidance": "确认是否有外伤、化学接触、异物进入、隐形眼镜使用或近期眼部操作。",
+      "required": true,
+      "completion": {
+        "note_tags": ["诱因或外伤"]
+      }
+    },
+    {
+      "key": "history",
+      "label": "相关既往史与过敏史",
+      "guidance": "确认眼部疾病史、近期用药、手术史以及药物过敏史；明确否认也要记录。",
+      "required": true,
+      "completion": {
+        "reported_list_fields": ["medical_history", "allergies"]
+      }
+    }
+  ],
+  "red_flag_hints": [
+    "突发视力丧失或明显视野缺损",
+    "剧烈眼痛伴头痛、恶心或呕吐",
+    "眼部化学伤、穿透伤或异物进入",
+    "突发大量飞蚊、闪光感或幕状遮挡",
+    "眼红伴视力下降、严重畏光或角膜混浊"
+  ]
+}

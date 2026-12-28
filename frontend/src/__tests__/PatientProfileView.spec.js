@@ -14,7 +14,7 @@ function mountView(component = PatientProfileView, loginPatient = true) {
   const pinia = createPinia()
   setActivePinia(pinia)
   if (loginPatient) {
-    useAuthStore(pinia).login({ account: '13800002048', password: '123456' })
+    useAuthStore(pinia).loginPreview({ account: '13800002048', password: '123456' })
   }
 
   const wrapper = mount(component, {
@@ -174,11 +174,11 @@ describe('患者端个人中心', () => {
 
     expect(wrapper.text()).toContain('王医生')
 
-    useAuthStore(pinia).login({ account: '13800002048', password: '123456' })
+    useAuthStore(pinia).loginPreview({ account: '13800002048', password: '123456' })
     await flushPromises()
     expect(wrapper.text()).toContain('张明远')
 
-    useAuthStore(pinia).login({ account: 'admin', password: 'Admin@123456' })
+    useAuthStore(pinia).loginPreview({ account: 'admin', password: 'Admin@123456' })
     await flushPromises()
     useRoleStore(pinia).setRole('admin')
     await flushPromises()

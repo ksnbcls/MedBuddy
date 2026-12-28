@@ -13,6 +13,10 @@ class ConsultationConflictError(ConsultationServiceError):
     """The request lost a concurrency or lifecycle race."""
 
 
+class ConsultationIncompleteError(ConsultationConflictError):
+    """The patient must supply more required information before completion."""
+
+
 class ConsultationStateError(ConsultationServiceError):
     """The persisted runtime state is missing, corrupt, or internally inconsistent."""
 

@@ -55,6 +55,15 @@ def _assert_test_database(connection) -> None:
         )
 
 
+@pytest.fixture(scope="session")
+def test_database_engine():
+    """Read-only engine used by ORM/schema alignment tests against medbuddy_test."""
+
+    with _test_engine.connect() as connection:
+        _assert_test_database(connection)
+    return _test_engine
+
+
 def _truncate_test_database() -> None:
     with _test_engine.connect() as raw_connection:
         connection = raw_connection.execution_options(isolation_level="AUTOCOMMIT")

@@ -26,6 +26,9 @@ from app.schemas.enums import (
 )
 from app.schemas.report import (
     DEFAULT_REPORT_DISCLAIMER,
+    MedicalReportDetail,
+    MedicalReportListItem,
+    MedicalReportListResponse,
     ReportContent,
     ReportSection,
 )
@@ -40,6 +43,9 @@ __all__ = [
     "ConsultationStatus",
     "DEFAULT_CONSULTATION_TITLE",
     "DEFAULT_REPORT_DISCLAIMER",
+    "MedicalReportDetail",
+    "MedicalReportListItem",
+    "MedicalReportListResponse",
     "MedicationInfo",
     "MessageContentType",
     "MessageSenderType",

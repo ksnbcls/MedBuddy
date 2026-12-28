@@ -1,6 +1,13 @@
 import { computed, ref, watch } from 'vue'
 import { defineStore } from 'pinia'
 import { ROLE_DEFINITIONS } from '@/config/roleMenus'
+import { login as loginWithApi } from '@/api/auth'
+import {
+  clearStoredSession,
+  isSessionExpired,
+  readStoredSession,
+  writeStoredSession,
+} from '@/utils/auth'
 import {
   MOCK_CODE,
   createEmptyPatientProfile,
@@ -9,9 +16,11 @@ import {
 } from '@/mock/auth/accounts'
 import { useRoleStore } from './role'
 
-export const AUTH_SESSION_KEY = 'medbuddy:auth-session'
+export { AUTH_SESSION_KEY } from '@/utils/auth'
+
 export const AUTH_ACCOUNTS_KEY = 'medbuddy:auth-accounts'
 export const PATIENT_PROFILES_KEY = 'medbuddy:patient-profiles'
+export const PREVIEW_AUTH_ENABLED = Boolean(import.meta.env.DEV)
 
 function resolveStorage() {
   try {
@@ -54,25 +63,56 @@ function removeKey(key) {
   }
 }
 
+function normalizeRole(role) {
+  return typeof role === 'string' && ROLE_DEFINITIONS[role] ? role : null
+}
+
+function normalizeLoginError(error) {
+  const status = error?.apiStatus ?? error?.status ?? error?.response?.status
+  const messages = {
+    400: '登录参数有误',
+    401: '账号或密码不正确',
+    403: '账号没有可用角色',
+    422: '登录信息格式不正确',
+    500: '登录服务暂时不可用，请稍后重试',
+    502: '登录服务暂时不可用，请稍后重试',
+    503: '登录服务暂时不可用，请稍后重试',
+    504: '登录服务响应超时，请稍后重试',
+  }
+  const normalized = new Error(messages[status] ?? error?.message ?? '登录失败，请稍后重试')
+  normalized.status = status ?? null
+  return normalized
+}
+
 export const useAuthStore = defineStore('auth', () => {
-  const accounts = ref(readJson(AUTH_ACCOUNTS_KEY, seedAccounts))
+  // 旧版 Mock 会把明文密码写入这里；登录基础设施升级后立即清除。
+  removeKey(AUTH_ACCOUNTS_KEY)
+
+  const accounts = ref(clone(seedAccounts))
   const profiles = ref(readJson(PATIENT_PROFILES_KEY, seedPatientProfiles))
   const user = ref(null)
   const token = ref('')
+  const sessionMode = ref(null)
 
-  const isAuthenticated = computed(() => Boolean(user.value && token.value))
+  const previewAvailable = PREVIEW_AUTH_ENABLED
+  const isPreviewSession = computed(() => sessionMode.value === 'preview')
+  const isAuthenticated = computed(() => {
+    if (!user.value) return false
+    if (sessionMode.value === 'preview') return PREVIEW_AUTH_ENABLED
+    return sessionMode.value === 'api' && Boolean(token.value)
+  })
   const role = computed(() => user.value?.role ?? null)
-  const roleLabel = computed(() => (role.value ? ROLE_DEFINITIONS[role.value]?.label : ''))
+  const roleLabel = computed(() => {
+    if (!role.value) return ''
+    const label = ROLE_DEFINITIONS[role.value]?.label ?? ''
+    return isPreviewSession.value ? `${label} · Mock 预览` : label
+  })
   const homePath = computed(() =>
     role.value ? ROLE_DEFINITIONS[role.value]?.home ?? '/login' : '/login',
   )
   const currentPatientProfile = computed(() =>
     role.value === 'patient' ? profiles.value[user.value?.patientId] ?? null : null,
   )
-
-  function persistAccounts() {
-    writeJson(AUTH_ACCOUNTS_KEY, accounts.value)
-  }
 
   function persistProfiles() {
     writeJson(PATIENT_PROFILES_KEY, profiles.value)
@@ -84,47 +124,130 @@ export const useAuthStore = defineStore('auth', () => {
     if (role.value) useRoleStore().setRole(role.value)
   }
 
-  function makeToken(accountId) {
-    return `mock-session-${accountId}-${Date.now()}`
+  function resetMemorySession() {
+    user.value = null
+    token.value = ''
+    sessionMode.value = null
   }
 
-  function setSession(account, nextToken) {
-    user.value = {
-      accountId: account.id,
-      account: account.account,
-      name: account.name,
-      role: account.role,
-      patientId: account.patientId ?? '',
-      doctorId: account.doctorId ?? '',
+  function setApiSession(response, account) {
+    const nextRole = normalizeRole(response?.role)
+    if (!nextRole) {
+      throw new Error('服务端返回了不支持的角色')
     }
-    token.value = nextToken
-    writeJson(AUTH_SESSION_KEY, {
-      accountId: account.id,
-      token: nextToken,
-      role: account.role,
+
+    const accessToken = typeof response?.token === 'string' ? response.token.trim() : ''
+    if (!accessToken || accessToken.startsWith('mock-session-')) {
+      throw new Error('登录服务未返回有效 Token')
+    }
+    if (response?.tokenType !== 'Bearer') {
+      throw new Error('登录服务返回的 Token 类型不受支持')
+    }
+    const expiresIn = Number(response?.expiresIn)
+    if (!Number.isFinite(expiresIn) || expiresIn <= 0) {
+      throw new Error('登录服务返回的 Token 有效期无效')
+    }
+
+    const name = typeof response?.name === 'string' ? response.name.trim() : ''
+    if (!name) throw new Error('登录服务未返回账号名称')
+
+    const patientId = response?.patientId ?? null
+    if (
+      nextRole === 'patient' &&
+      !(
+        (typeof patientId === 'number' && Number.isFinite(patientId)) ||
+        (typeof patientId === 'string' && patientId.trim())
+      )
+    ) {
+      throw new Error('患者账号缺少患者身份标识')
+    }
+
+    const nextUser = {
+      accountId: response?.accountId,
+      account,
+      name,
+      role: nextRole,
+      patientId,
+      doctorId: response?.doctorId ?? null,
+    }
+    if (
+      !(
+        (typeof nextUser.accountId === 'number' && Number.isFinite(nextUser.accountId)) ||
+        (typeof nextUser.accountId === 'string' && nextUser.accountId.trim())
+      )
+    ) {
+      throw new Error('登录服务未返回账号标识')
+    }
+
+    writeStoredSession({
+      version: 2,
+      mode: 'api',
+      tokenType: 'Bearer',
+      token: accessToken,
+      expiresAt: Date.now() + expiresIn * 1000,
+      user: nextUser,
     })
+
+    user.value = nextUser
+    token.value = accessToken
+    sessionMode.value = 'api'
     syncRole()
   }
 
-  function restore() {
-    const session = readJson(AUTH_SESSION_KEY, null)
-    if (!session?.accountId) {
-      user.value = null
-      token.value = ''
-      return false
+  function setPreviewSession(account) {
+    if (!PREVIEW_AUTH_ENABLED) {
+      throw new Error('本地 Mock 预览仅在开发环境可用')
     }
+    const nextRole = normalizeRole(account?.role)
+    if (!nextRole) throw new Error('Mock 账号角色不受支持')
 
-    const account = accounts.value.find((item) => item.id === session.accountId)
-    if (!account || account.status !== '启用') {
-      logout()
-      return false
+    const nextUser = {
+      accountId: account.id,
+      account: account.account,
+      name: account.name,
+      role: nextRole,
+      patientId: account.patientId ?? null,
+      doctorId: account.doctorId ?? null,
     }
+    writeStoredSession({
+      version: 2,
+      mode: 'preview',
+      tokenType: '',
+      token: '',
+      expiresAt: null,
+      user: nextUser,
+    })
 
-    setSession(account, session.token ?? makeToken(account.id))
-    return true
+    user.value = nextUser
+    token.value = ''
+    sessionMode.value = 'preview'
+    syncRole()
   }
 
   async function login({ account, password }) {
+    const credentials = {
+      account: String(account ?? '').trim(),
+      password: String(password ?? ''),
+    }
+    if (!credentials.account || !credentials.password) {
+      throw new Error('请输入账号和密码')
+    }
+
+    let response
+    try {
+      response = await loginWithApi(credentials)
+    } catch (error) {
+      throw normalizeLoginError(error)
+    }
+
+    setApiSession(response, credentials.account)
+    return user.value
+  }
+
+  function loginPreview({ account, password }) {
+    if (!PREVIEW_AUTH_ENABLED) {
+      throw new Error('本地 Mock 预览仅在开发环境可用')
+    }
     const key = String(account ?? '').trim()
     const target = accounts.value.find(
       (item) => item.account.toLowerCase() === key.toLowerCase() || item.phone === key,
@@ -137,8 +260,32 @@ export const useAuthStore = defineStore('auth', () => {
       throw new Error('该账号已被禁用，请联系平台管理员')
     }
 
-    setSession(target, makeToken(target.id))
+    setPreviewSession(target)
     return user.value
+  }
+
+  function restore() {
+    const session = readStoredSession()
+    if (!session) {
+      resetMemorySession()
+      return false
+    }
+    if (session.mode === 'preview' && !PREVIEW_AUTH_ENABLED) {
+      clearStoredSession()
+      resetMemorySession()
+      return false
+    }
+    if (session.mode === 'api' && isSessionExpired(session)) {
+      clearStoredSession()
+      resetMemorySession()
+      return false
+    }
+
+    user.value = session.user
+    token.value = session.mode === 'api' ? session.token : ''
+    sessionMode.value = session.mode
+    syncRole()
+    return true
   }
 
   function nextPatientId() {
@@ -157,6 +304,9 @@ export const useAuthStore = defineStore('auth', () => {
   }
 
   async function registerPatient({ phone, password, code }) {
+    if (!PREVIEW_AUTH_ENABLED) {
+      throw new Error('本地 Mock 注册仅在开发环境可用')
+    }
     if (code !== MOCK_CODE) throw new Error('验证码不正确，演示验证码为 123456')
     if (accounts.value.some((item) => item.phone === phone)) {
       throw new Error('该手机号已注册，请直接登录')
@@ -180,14 +330,16 @@ export const useAuthStore = defineStore('auth', () => {
 
     profiles.value[patientId] = profile
     accounts.value.push(account)
-    persistAccounts()
     persistProfiles()
-    setSession(account, makeToken(account.id))
+    setPreviewSession(account)
 
     return { user: user.value, profile }
   }
 
   async function resetPassword({ phone, password, code }) {
+    if (!PREVIEW_AUTH_ENABLED) {
+      throw new Error('本地 Mock 密码找回仅在开发环境可用')
+    }
     if (code !== MOCK_CODE) throw new Error('验证码不正确，演示验证码为 123456')
     if (!password || password.length < 6) throw new Error('新密码至少需要 6 位')
 
@@ -198,11 +350,13 @@ export const useAuthStore = defineStore('auth', () => {
     }
 
     target.password = password
-    persistAccounts()
     return true
   }
 
   function sendCode(phone, scene) {
+    if (!PREVIEW_AUTH_ENABLED) {
+      throw new Error('本地 Mock 验证码仅在开发环境可用')
+    }
     if (!/^1[3-9]\d{9}$/.test(String(phone ?? ''))) {
       throw new Error('请输入正确的手机号')
     }
@@ -239,17 +393,19 @@ export const useAuthStore = defineStore('auth', () => {
     if (account) {
       if (patch.name) account.name = patch.name
       if (patch.phone) account.phone = patch.phone
-      persistAccounts()
     }
     if (user.value) user.value.name = profile.name
     persistProfiles()
   }
 
-  function logout() {
-    user.value = null
-    token.value = ''
-    removeKey(AUTH_SESSION_KEY)
+  function clearSession() {
+    resetMemorySession()
+    clearStoredSession()
     useRoleStore().setRole('doctor')
+  }
+
+  function logout() {
+    clearSession()
   }
 
   return {
@@ -257,6 +413,9 @@ export const useAuthStore = defineStore('auth', () => {
     profiles,
     user,
     token,
+    sessionMode,
+    previewAvailable,
+    isPreviewSession,
     isAuthenticated,
     role,
     roleLabel,
@@ -264,11 +423,13 @@ export const useAuthStore = defineStore('auth', () => {
     currentPatientProfile,
     restore,
     login,
+    loginPreview,
     registerPatient,
     resetPassword,
     sendCode,
     verifyCode,
     updatePatientProfile,
+    clearSession,
     logout,
   }
 })

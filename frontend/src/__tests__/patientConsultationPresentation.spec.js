@@ -1,0 +1,44 @@
+import { describe, expect, it } from 'vitest'
+
+import {
+  consultationStatusLabel,
+  formatMessageTime,
+  messageSenderLabel,
+  patientConsultationErrorText,
+  reportStatusLabel,
+} from '@/utils/patientConsultationPresentation'
+
+describe('患者问诊展示与错误映射', () => {
+  it('问诊和报告状态使用后端实际枚举', () => {
+    expect(consultationStatusLabel('ongoing')).toBe('进行中')
+    expect(consultationStatusLabel('completed')).toBe('已完成')
+    expect(consultationStatusLabel('cancelled')).toBe('已取消')
+    expect(reportStatusLabel('pending_review')).toBe('待医生审核')
+    expect(reportStatusLabel('returned')).toBe('已退回')
+  })
+
+  it('消息时间只展示后端时间的时分', () => {
+    expect(formatMessageTime('2026-03-01T09:01:00')).toBe('09:01')
+    expect(formatMessageTime('2026-03-01 09:01:00')).toBe('09:01')
+  })
+
+  it('患者端只标记后端公开的消息发送者', () => {
+    expect(messageSenderLabel('patient')).toBe('患者')
+    expect(messageSenderLabel('main_agent')).toBe('AI 主智能体')
+  })
+
+  it.each([
+    [401, '登录状态已失效，请重新登录'],
+    [403, '当前账号没有患者问诊权限'],
+    [404, '问诊不存在，或当前账号无权访问'],
+    [422, '请求参数或消息内容不符合后端校验要求'],
+  ])('HTTP %s 返回患者问诊统一错误', (status, expected) => {
+    expect(patientConsultationErrorText({ apiStatus: status })).toBe(expected)
+  })
+
+  it('409 按发送、结束、取消上下文区分提示', () => {
+    expect(patientConsultationErrorText({ apiStatus: 409 }, 'send')).toContain('刷新')
+    expect(patientConsultationErrorText({ apiStatus: 409 }, 'complete')).toContain('信息尚不完整')
+    expect(patientConsultationErrorText({ apiStatus: 409 }, 'cancel')).toContain('已完成问诊')
+  })
+})

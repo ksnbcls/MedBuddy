@@ -1,0 +1,88 @@
+{
+  "id": "dermatology",
+  "name": "皮肤科问诊",
+  "description": "皮肤科专科 Agent 使用的皮疹、瘙痒、红肿等皮肤问题动态问诊规则。",
+  "keywords": [
+    "皮疹",
+    "皮肤",
+    "瘙痒",
+    "湿疹",
+    "荨麻疹",
+    "风团",
+    "皮炎",
+    "红斑",
+    "丘疹",
+    "水疱",
+    "脱发",
+    "痤疮",
+    "痘",
+    "癣",
+    "瘀斑",
+    "紫癜",
+    "皮肤红肿",
+    "蚊虫叮咬"
+  ],
+  "topics": [
+    {
+      "key": "onset_course",
+      "label": "起病时间与病程",
+      "guidance": "确认皮损或皮肤症状首次出现的时间以及目前持续了多久。",
+      "required": true,
+      "completion": {
+        "symptom_fields": ["duration"]
+      }
+    },
+    {
+      "key": "distribution",
+      "label": "皮损部位与分布",
+      "guidance": "确认皮损具体部位、单侧或双侧、是否对称以及是否扩散。",
+      "required": true,
+      "completion": {
+        "note_tags": ["部位"]
+      }
+    },
+    {
+      "key": "appearance",
+      "label": "皮损形态与演变",
+      "guidance": "确认皮损颜色、形态、大小、数量以及近期是否扩大、破溃或结痂。",
+      "required": true,
+      "completion": {
+        "note_tags": ["皮损形态"]
+      }
+    },
+    {
+      "key": "associated_symptoms",
+      "label": "伴随症状",
+      "guidance": "确认是否有瘙痒、疼痛、发热、呼吸困难、黏膜受累等；明确否认也要记录。",
+      "required": true,
+      "completion": {
+        "note_tags": ["伴随症状"]
+      }
+    },
+    {
+      "key": "triggers",
+      "label": "诱因与接触史",
+      "guidance": "确认新接触物、食物、药物、昆虫叮咬、环境变化或局部刺激等诱因。",
+      "required": true,
+      "completion": {
+        "note_tags": ["诱因"]
+      }
+    },
+    {
+      "key": "allergies_history",
+      "label": "过敏史与相关既往史",
+      "guidance": "确认药物或食物过敏史、湿疹或银屑病等皮肤病史以及近期用药情况。",
+      "required": true,
+      "completion": {
+        "reported_list_fields": ["allergies", "medical_history"]
+      }
+    }
+  ],
+  "red_flag_hints": [
+    "皮疹伴呼吸困难、喉头水肿或意识异常",
+    "皮疹迅速扩散并伴高热、黏膜受累或大面积水疱",
+    "皮肤大片瘀斑、紫癜或疑似严重皮肤感染",
+    "严重过敏反应或血管性水肿",
+    "皮肤红肿热痛快速加重并出现坏死或脓性渗出"
+  ]
+}

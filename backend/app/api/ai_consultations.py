@@ -17,6 +17,7 @@ from app.schemas.ai_consultation import (
     AIConsultationListResponse,
     AIConsultationMessagePage,
     AIConsultationRead,
+    CompleteAIConsultationResponse,
     ConsultationCreateRequest,
     SendAIConsultationMessageRequest,
     SendAIConsultationMessageResponse,
@@ -25,6 +26,7 @@ from app.schemas.enums import ConsultationStatus
 from app.services.ai_consultation_service import AIConsultationService
 from app.services.consultation_errors import (
     ConsultationConflictError,
+    ConsultationIncompleteError,
     ConsultationModelInvalidError,
     ConsultationModelUnavailableError,
     ConsultationNotFoundError,
@@ -44,6 +46,11 @@ def _translate_service_errors() -> Iterator[None]:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="AI consultation was not found",
+        ) from None
+    except ConsultationIncompleteError:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Consultation still requires more information before completion",
         ) from None
     except (
         ConsultationConflictError,
@@ -121,6 +128,40 @@ def send_consultation_message(
 ) -> SendAIConsultationMessageResponse:
     with _translate_service_errors():
         return service.send(patient_id, consultation_id, request)
+
+
+@router.post(
+    "/{consultation_id}/complete",
+    response_model=CompleteAIConsultationResponse,
+    summary="End an ongoing consultation when it is ready",
+)
+def complete_consultation(
+    consultation_id: int,
+    patient_id: Annotated[int, Depends(get_current_patient_id)],
+    service: Annotated[
+        AIConsultationService,
+        Depends(get_ai_consultation_service),
+    ],
+) -> CompleteAIConsultationResponse:
+    with _translate_service_errors():
+        return service.complete(patient_id, consultation_id)
+
+
+@router.post(
+    "/{consultation_id}/cancel",
+    response_model=AIConsultationRead,
+    summary="Cancel an ongoing consultation",
+)
+def cancel_consultation(
+    consultation_id: int,
+    patient_id: Annotated[int, Depends(get_current_patient_id)],
+    service: Annotated[
+        AIConsultationService,
+        Depends(get_ai_consultation_service),
+    ],
+) -> AIConsultationRead:
+    with _translate_service_errors():
+        return service.cancel(patient_id, consultation_id)
 
 
 @router.get(

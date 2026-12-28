@@ -18,7 +18,7 @@ if (typeof window !== 'undefined') {
 async function mountView() {
   const pinia = createPinia()
   setActivePinia(pinia)
-  await useAuthStore(pinia).login({ account: '13800002048', password: '123456' })
+  await useAuthStore(pinia).loginPreview({ account: '13800002048', password: '123456' })
   await router.push('/reports')
   await flushPromises()
 

@@ -32,12 +32,12 @@ const isDark = computed(() => appStore.theme === 'dark')
         </ul>
       </div>
 
-      <p class="auth-visual__footer">毕业设计演示项目 · 数据均为虚构</p>
+      <p class="auth-visual__footer">毕业设计演示项目 · 业务展示数据为虚构</p>
     </aside>
 
     <main class="auth-main">
       <div class="auth-main__toolbar">
-        <span class="auth-main__demo">演示环境</span>
+        <span class="auth-main__demo">API 登录</span>
         <el-button
           class="auth-theme-btn"
           text
@@ -53,7 +53,9 @@ const isDark = computed(() => appStore.theme === 'dark')
         <slot />
       </div>
 
-      <p class="auth-main__note">Mock 认证仅用于本地演示，不代表真实安全认证。</p>
+      <p class="auth-main__note">
+        正式登录调用后端接口；本地 Mock 预览仅用于开发环境，与正式登录隔离。
+      </p>
     </main>
   </div>
 </template>

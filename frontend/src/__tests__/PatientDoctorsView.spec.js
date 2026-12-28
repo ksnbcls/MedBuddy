@@ -11,7 +11,7 @@ import { useDoctorRelationsStore } from '../stores/doctorRelations'
 function mountView() {
   const pinia = createPinia()
   setActivePinia(pinia)
-  useAuthStore(pinia).login({ account: '13800002048', password: '123456' })
+  useAuthStore(pinia).loginPreview({ account: '13800002048', password: '123456' })
 
   const wrapper = mount(PatientDoctorsView, {
     global: {

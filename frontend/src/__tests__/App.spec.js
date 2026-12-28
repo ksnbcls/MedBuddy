@@ -23,7 +23,7 @@ async function mountApp(role = 'doctor') {
   const pinia = createPinia()
   setActivePinia(pinia)
   const authStore = useAuthStore(pinia)
-  await authStore.login(CREDENTIALS[role])
+  await authStore.loginPreview(CREDENTIALS[role])
   await router.push(authStore.homePath)
   await router.isReady()
 

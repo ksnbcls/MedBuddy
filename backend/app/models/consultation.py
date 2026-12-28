@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 from datetime import datetime
+from typing import Any
 
 from sqlalchemy import (
+    JSON,
     CheckConstraint,
     DateTime,
     FetchedValue,
@@ -51,6 +53,11 @@ class AIConsultation(Base):
     )
     title: Mapped[str] = mapped_column(String(200), nullable=False)
     chief_complaint: Mapped[str | None] = mapped_column(Text, nullable=True)
+    state_json: Mapped[dict[str, Any] | None] = mapped_column(
+        JSON, nullable=True
+    )
+    skill_id: Mapped[str | None] = mapped_column(String(80), nullable=True)
+    risk_advice: Mapped[str | None] = mapped_column(Text, nullable=True)
     status: Mapped[int] = mapped_column(
         TINYINT(unsigned=True), nullable=False, server_default=text("0")
     )
@@ -82,6 +89,11 @@ class AIConsultationMessage(Base):
             "consultation_id",
             "sequence_no",
             name="uk_ai_message_consultation_sequence",
+        ),
+        UniqueConstraint(
+            "consultation_id",
+            "client_message_id",
+            name="uk_ai_message_client",
         ),
         Index(
             "idx_ai_message_consultation_created",
@@ -119,6 +131,9 @@ class AIConsultationMessage(Base):
     )
     content: Mapped[str | None] = mapped_column(Text, nullable=True)
     sequence_no: Mapped[int] = mapped_column(INTEGER(unsigned=True), nullable=False)
+    client_message_id: Mapped[str | None] = mapped_column(
+        String(36), nullable=True
+    )
     created_at: Mapped[datetime] = mapped_column(
         DateTime, nullable=False, server_default=text("CURRENT_TIMESTAMP")
     )

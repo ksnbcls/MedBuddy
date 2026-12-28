@@ -18,10 +18,22 @@ DEFAULT_SKILLS_DIR = Path(__file__).resolve().parent / "skills"
 
 
 class SkillRegistry:
-    """Load immutable specialist questioning rules from skill directories."""
+    """Load immutable questioning rules from skill directories.
 
-    def __init__(self, skills_dir: Path | None = None) -> None:
+    The default registry keeps the original skill catalog and requires the
+    general fallback. Specialty registries may load an independent catalog and
+    disable that requirement; they then return ``None`` when no specialty
+    keyword matches.
+    """
+
+    def __init__(
+        self,
+        skills_dir: Path | None = None,
+        *,
+        require_general: bool = True,
+    ) -> None:
         self._skills_dir = skills_dir or DEFAULT_SKILLS_DIR
+        self._require_general = require_general
         self._skills = self._load_skills()
 
     def _load_skills(self) -> dict[str, ConsultationSkill]:
@@ -66,7 +78,7 @@ class SkillRegistry:
                 raise ValueError(f"Duplicate skill id: {skill.id}")
             skills[skill.id] = skill
 
-        if GENERAL_SKILL_ID not in skills:
+        if self._require_general and GENERAL_SKILL_ID not in skills:
             raise ValueError(
                 f"The fallback skill {GENERAL_SKILL_ID!r} must exist"
             )
@@ -82,8 +94,12 @@ class SkillRegistry:
         except KeyError as exc:
             raise KeyError(f"Unknown consultation skill: {skill_id}") from exc
 
-    def select(self, chief_complaint: str) -> ConsultationSkill:
-        """Select the most keyword-specific skill, falling back to general."""
+    def select(self, chief_complaint: str) -> ConsultationSkill | None:
+        """Select the most keyword-specific skill.
+
+        The base registry falls back to ``general``. A specialty registry has no
+        general fallback and returns ``None`` when no specialty matches.
+        """
 
         normalized = chief_complaint.casefold()
         matches: list[tuple[int, str, ConsultationSkill]] = []
@@ -97,7 +113,7 @@ class SkillRegistry:
                 matches.append((score, skill.id, skill))
 
         if not matches:
-            return self._skills[GENERAL_SKILL_ID]
+            return self._skills.get(GENERAL_SKILL_ID)
 
         matches.sort(key=lambda item: (-item[0], item[1]))
         return matches[0][2]

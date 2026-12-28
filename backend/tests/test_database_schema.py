@@ -1,10 +1,8 @@
-"""Read-only schema inspection tests for the existing medbuddy database."""
+"""Read-only schema inspection tests for the medbuddy_test database."""
 
 from __future__ import annotations
 
 from sqlalchemy import inspect, text
-
-from app.db.session import engine
 
 EXPECTED_TABLES = {
     "account",
@@ -71,6 +69,9 @@ CORE_COLUMNS = {
         "patient_id": ("BIGINT", False),
         "title": ("VARCHAR(200)", False),
         "chief_complaint": ("TEXT", True),
+        "state_json": ("JSON", True),
+        "skill_id": ("VARCHAR(80)", True),
+        "risk_advice": ("TEXT", True),
         "status": ("TINYINT", False),
         "started_at": ("DATETIME", False),
         "ended_at": ("DATETIME", True),
@@ -85,6 +86,7 @@ CORE_COLUMNS = {
         "content_type": ("TINYINT", False),
         "content": ("TEXT", True),
         "sequence_no": ("INTEGER", False),
+        "client_message_id": ("VARCHAR(36)", True),
         "created_at": ("DATETIME", False),
     },
 }
@@ -141,6 +143,10 @@ EXPECTED_UNIQUE_CONSTRAINTS = {
             "uk_ai_message_consultation_sequence",
             ("consultation_id", "sequence_no"),
         ),
+        (
+            "uk_ai_message_client",
+            ("consultation_id", "client_message_id"),
+        ),
     },
 }
 
@@ -185,20 +191,22 @@ EXPECTED_INDEXES = {
 }
 
 
-def test_select_one_works() -> None:
-    with engine.connect() as connection:
+def test_select_one_works(test_database_engine) -> None:
+    with test_database_engine.connect() as connection:
         assert connection.execute(text("SELECT 1")).scalar_one() == 1
 
 
-def test_existing_database_has_expected_27_tables() -> None:
-    tables = set(inspect(engine).get_table_names())
+def test_existing_database_has_expected_27_tables(
+    test_database_engine,
+) -> None:
+    tables = set(inspect(test_database_engine).get_table_names())
 
     assert len(tables) == 27
     assert tables == EXPECTED_TABLES
 
 
-def test_core_table_columns_and_types() -> None:
-    inspector = inspect(engine)
+def test_core_table_columns_and_types(test_database_engine) -> None:
+    inspector = inspect(test_database_engine)
 
     for table_name, expected_columns in CORE_COLUMNS.items():
         actual_columns = inspector.get_columns(table_name)
@@ -213,16 +221,16 @@ def test_core_table_columns_and_types() -> None:
         assert actual == expected_columns
 
 
-def test_core_table_primary_keys() -> None:
-    inspector = inspect(engine)
+def test_core_table_primary_keys(test_database_engine) -> None:
+    inspector = inspect(test_database_engine)
 
     for table_name in CORE_COLUMNS:
         primary_key = inspector.get_pk_constraint(table_name)
         assert primary_key["constrained_columns"] == ["id"]
 
 
-def test_core_table_foreign_keys() -> None:
-    inspector = inspect(engine)
+def test_core_table_foreign_keys(test_database_engine) -> None:
+    inspector = inspect(test_database_engine)
 
     for table_name in CORE_COLUMNS:
         actual = {
@@ -241,8 +249,8 @@ def test_core_table_foreign_keys() -> None:
         assert actual == expected
 
 
-def test_core_table_unique_constraints() -> None:
-    inspector = inspect(engine)
+def test_core_table_unique_constraints(test_database_engine) -> None:
+    inspector = inspect(test_database_engine)
 
     for table_name in CORE_COLUMNS:
         actual = {
@@ -253,8 +261,8 @@ def test_core_table_unique_constraints() -> None:
         assert actual == EXPECTED_UNIQUE_CONSTRAINTS[table_name]
 
 
-def test_core_table_check_constraints() -> None:
-    inspector = inspect(engine)
+def test_core_table_check_constraints(test_database_engine) -> None:
+    inspector = inspect(test_database_engine)
 
     for table_name in CORE_COLUMNS:
         actual = {
@@ -264,8 +272,8 @@ def test_core_table_check_constraints() -> None:
         assert actual == EXPECTED_CHECK_CONSTRAINTS[table_name]
 
 
-def test_core_table_non_unique_indexes() -> None:
-    inspector = inspect(engine)
+def test_core_table_non_unique_indexes(test_database_engine) -> None:
+    inspector = inspect(test_database_engine)
 
     for table_name in CORE_COLUMNS:
         actual = {

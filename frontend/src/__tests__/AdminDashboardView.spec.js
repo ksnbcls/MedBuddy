@@ -15,7 +15,7 @@ if (typeof window !== 'undefined') {
 function mountView() {
   const pinia = createPinia()
   setActivePinia(pinia)
-  useAuthStore(pinia).login({ account: 'admin', password: 'Admin@123456' })
+  useAuthStore(pinia).loginPreview({ account: 'admin', password: 'Admin@123456' })
 
   return mount(AdminDashboardView, {
     global: {

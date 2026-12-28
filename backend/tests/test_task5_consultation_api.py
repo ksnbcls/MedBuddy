@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import io
+import json
 from concurrent.futures import ThreadPoolExecutor
 from threading import Barrier
 from urllib.error import HTTPError
@@ -209,6 +210,101 @@ def test_send_runs_real_flow_persists_two_messages_and_state(
     assert restored.context.state.patient_reported.symptoms[0].name == "胸闷"
     assert restored.context.risk_advice is None
     assert restored.last_sequence_no == 2
+
+
+def test_specialty_route_is_persisted_and_locked_for_later_turns(
+    task5_client,
+    task5_session,
+    task5_session_factory,
+    task5_token_service,
+) -> None:
+    account = _seed_patient(task5_session, "task5-specialty-lock")
+    headers = _auth(_token(task5_token_service, account))
+    consultation_id = _create(task5_client, headers).json()["id"]
+    first_fake = FakeLLM(
+        [
+            LLMResponse(
+                content=json.dumps(
+                    {
+                        "newFacts": {
+                            "symptoms": [
+                                {
+                                    "name": "皮疹",
+                                    "duration": "3天",
+                                }
+                            ]
+                        },
+                        "unclearInformation": [],
+                    },
+                    ensure_ascii=False,
+                )
+            ),
+            LLMResponse(
+                content=json.dumps(
+                    {
+                        "riskLevel": "low",
+                        "redFlags": [],
+                        "urgentAdvice": None,
+                    },
+                    ensure_ascii=False,
+                )
+            ),
+            LLMResponse(
+                content=json.dumps(
+                    {
+                        "reply": "皮疹主要分布在哪些部位？",
+                        "informationGaps": [],
+                        "nextTopicKey": "distribution",
+                        "shouldSuggestEnd": False,
+                        "endReason": None,
+                    },
+                    ensure_ascii=False,
+                )
+            ),
+        ]
+    )
+    _set_flow(ConsultationFlowService(first_fake))
+    first = _send(
+        task5_client,
+        headers,
+        consultation_id,
+        content="我的手臂出现皮疹，已经三天了。",
+        base_sequence_no=0,
+    )
+    assert first.status_code == 200
+    assert first.json()["replyMessage"]["agentName"] == "dermatology_agent"
+
+    with task5_session_factory() as session:
+        first_row = session.execute(
+            text(
+                "SELECT skill_id FROM ai_consultation WHERE id = :id"
+            ),
+            {"id": consultation_id},
+        ).mappings().one()
+    assert first_row["skill_id"] == "dermatology"
+
+    locked_flow = StubFlow()
+    _set_flow(locked_flow)
+    second = _send(
+        task5_client,
+        headers,
+        consultation_id,
+        content="现在眼睛也疼痛了。",
+        base_sequence_no=2,
+    )
+
+    assert second.status_code == 200
+    assert locked_flow.calls == [
+        ("dermatology", "现在眼睛也疼痛了。")
+    ]
+    with task5_session_factory() as session:
+        second_row = session.execute(
+            text(
+                "SELECT skill_id FROM ai_consultation WHERE id = :id"
+            ),
+            {"id": consultation_id},
+        ).mappings().one()
+    assert second_row["skill_id"] == "dermatology"
 
 
 def test_skill_is_stable_completion_is_automatic_and_completed_blocks_new_messages(

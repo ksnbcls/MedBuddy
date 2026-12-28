@@ -16,7 +16,7 @@ if (typeof window !== 'undefined') {
 function mountView() {
   const pinia = createPinia()
   setActivePinia(pinia)
-  useAuthStore(pinia).login({ account: '13800002048', password: '123456' })
+  useAuthStore(pinia).loginPreview({ account: '13800002048', password: '123456' })
 
   return mount(PatientHomeView, {
     global: {

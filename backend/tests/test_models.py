@@ -1,4 +1,4 @@
-"""ORM metadata and mapping validation against the live MySQL schema."""
+"""ORM metadata and mapping validation against the medbuddy_test MySQL schema."""
 
 from __future__ import annotations
 
@@ -8,7 +8,6 @@ from sqlalchemy import inspect as db_inspect
 from sqlalchemy.orm import configure_mappers
 
 from app.db.base import Base
-from app.db.session import engine
 from app.models import (
     Account,
     AIConsultation,
@@ -45,8 +44,8 @@ def test_expected_tables_are_mapped() -> None:
     assert set(Base.metadata.tables) == MAPPED_TABLES
 
 
-def test_orm_columns_match_database_columns() -> None:
-    inspector = db_inspect(engine)
+def test_orm_columns_match_database_columns(test_database_engine) -> None:
+    inspector = db_inspect(test_database_engine)
 
     for model in MODELS:
         mapper = sa_inspect(model)
@@ -66,8 +65,69 @@ def test_orm_columns_match_database_columns() -> None:
             )[0]
 
 
-def test_orm_foreign_keys_match_database() -> None:
-    inspector = db_inspect(engine)
+def test_v003_runtime_columns_and_idempotency_key_match_database(
+    test_database_engine,
+) -> None:
+    inspector = db_inspect(test_database_engine)
+    consultation_db = {
+        column["name"]: column
+        for column in inspector.get_columns("ai_consultation")
+    }
+    message_db = {
+        column["name"]: column
+        for column in inspector.get_columns("ai_consultation_message")
+    }
+    consultation_orm = {
+        column.name: column
+        for column in sa_inspect(AIConsultation).columns
+    }
+    message_orm = {
+        column.name: column
+        for column in sa_inspect(AIConsultationMessage).columns
+    }
+
+    expected_consultation_columns = {
+        "state_json": ("JSON", True),
+        "skill_id": ("VARCHAR(80)", True),
+        "risk_advice": ("TEXT", True),
+    }
+    for name, expected in expected_consultation_columns.items():
+        expected_type, expected_nullable = expected
+        assert str(consultation_orm[name].type) == expected_type
+        assert consultation_orm[name].nullable is expected_nullable
+        assert (
+            str(consultation_db[name]["type"]).split(" COLLATE ", 1)[0]
+            == expected_type
+        )
+        assert consultation_db[name]["nullable"] is expected_nullable
+
+    assert str(message_orm["client_message_id"].type) == "VARCHAR(36)"
+    assert message_orm["client_message_id"].nullable is True
+    assert (
+        str(message_db["client_message_id"]["type"]).split(" COLLATE ", 1)[0]
+        == "VARCHAR(36)"
+    )
+    assert message_db["client_message_id"]["nullable"] is True
+
+    message_uniques = {
+        constraint["name"]: tuple(constraint["column_names"])
+        for constraint in inspector.get_unique_constraints(
+            "ai_consultation_message"
+        )
+    }
+    assert message_uniques["uk_ai_message_client"] == (
+        "consultation_id",
+        "client_message_id",
+    )
+    assert any(
+        constraint.name == "uk_ai_message_client"
+        for constraint in AIConsultationMessage.__table__.constraints
+        if constraint.__class__.__name__ == "UniqueConstraint"
+    )
+
+
+def test_orm_foreign_keys_match_database(test_database_engine) -> None:
+    inspector = db_inspect(test_database_engine)
 
     for model in MODELS:
         table = model.__table__
@@ -99,8 +159,8 @@ def test_orm_foreign_keys_match_database() -> None:
         assert orm_foreign_keys == database_foreign_keys
 
 
-def test_orm_unique_constraints_match_database() -> None:
-    inspector = db_inspect(engine)
+def test_orm_unique_constraints_match_database(test_database_engine) -> None:
+    inspector = db_inspect(test_database_engine)
 
     for model in MODELS:
         table = model.__table__
@@ -117,8 +177,8 @@ def test_orm_unique_constraints_match_database() -> None:
         assert orm_uniques == database_uniques
 
 
-def test_orm_check_constraints_match_database() -> None:
-    inspector = db_inspect(engine)
+def test_orm_check_constraints_match_database(test_database_engine) -> None:
+    inspector = db_inspect(test_database_engine)
 
     for model in MODELS:
         table = model.__table__
@@ -135,8 +195,8 @@ def test_orm_check_constraints_match_database() -> None:
         assert orm_checks == database_checks
 
 
-def test_orm_non_unique_indexes_match_database() -> None:
-    inspector = db_inspect(engine)
+def test_orm_non_unique_indexes_match_database(test_database_engine) -> None:
+    inspector = db_inspect(test_database_engine)
 
     for model in MODELS:
         table = model.__table__

@@ -2,10 +2,16 @@
 
 from __future__ import annotations
 
+from datetime import datetime
+
 from pydantic import Field, model_validator
 
 from app.schemas.base import CamelModel
-from app.schemas.enums import RiskLevel
+from app.schemas.enums import (
+    ReportReviewStatus,
+    ReportType,
+    RiskLevel,
+)
 
 DEFAULT_REPORT_DISCLAIMER = (
     "本报告由 AI 辅助生成，仅供健康咨询参考，不能替代医生诊断；"
@@ -38,3 +44,34 @@ class ReportContent(CamelModel):
         if len(keys) != len(set(keys)):
             raise ValueError("section keys must be unique")
         return self
+
+
+class MedicalReportListItem(CamelModel):
+    """Patient-visible AI medical-report metadata without report body."""
+
+    id: int = Field(ge=1)
+    report_no: str = Field(min_length=1, max_length=40)
+    report_type: ReportType
+    ai_consultation_id: int = Field(ge=1)
+    title: str = Field(min_length=1, max_length=200)
+    review_status: ReportReviewStatus
+    content_available: bool
+    created_at: datetime
+    updated_at: datetime
+
+
+class MedicalReportDetail(MedicalReportListItem):
+    """One AI report; content is only populated for an accessible report."""
+
+    published_at: datetime | None = None
+    reviewer_comment: str | None = None
+    content: ReportContent | None = None
+
+
+class MedicalReportListResponse(CamelModel):
+    """Paginated patient-owned AI report list."""
+
+    items: list[MedicalReportListItem]
+    page: int = Field(ge=1)
+    page_size: int = Field(ge=1, le=100)
+    total: int = Field(ge=0)

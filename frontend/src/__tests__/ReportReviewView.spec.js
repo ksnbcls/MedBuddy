@@ -5,12 +5,14 @@ import ElementPlus, { ElMessageBox } from 'element-plus'
 import * as ElementPlusIconsVue from '@element-plus/icons-vue'
 
 import ReportReviewView from '../views/doctor/ReportReviewView.vue'
+import { useAuthStore } from '../stores/auth'
 import { useReportsStore } from '../stores/reports'
 import { useBillingStore } from '../stores/billing'
 
 function mountView() {
   const pinia = createPinia()
   setActivePinia(pinia)
+  useAuthStore(pinia).loginPreview({ account: 'wang.doctor', password: '123456' })
   const wrapper = mount(ReportReviewView, {
     global: {
       plugins: [pinia, ElementPlus],

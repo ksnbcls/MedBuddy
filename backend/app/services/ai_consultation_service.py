@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any, Mapping, Protocol
@@ -20,12 +21,14 @@ from app.schemas.ai_consultation import (
     AIConsultationListResponse,
     AIConsultationMessagePage,
     AIConsultationRead,
+    CompleteAIConsultationResponse,
     ConsultationCreateRequest,
     ConsultationMessage,
     PatientMessageCreateRequest,
     SendAIConsultationMessageRequest,
     SendAIConsultationMessageResponse,
 )
+from app.schemas.report import MedicalReportDetail
 from app.schemas.consultation_state import (
     ConsultationState,
     PatientReportedInfo,
@@ -39,17 +42,24 @@ from app.schemas.enums import (
 from app.services.ai_consultation_context import (
     load_restored_context,
     message_from_row,
+    restore_report_context,
     serialize_consultation_state,
     try_parse_risk_level,
 )
 from app.services.consultation_errors import (
     ConsultationConflictError,
+    ConsultationIncompleteError,
     ConsultationModelInvalidError,
     ConsultationModelUnavailableError,
     ConsultationNotFoundError,
     ConsultationSkillUnavailableError,
     ConsultationStateError,
     ConsultationUnavailableError,
+)
+from app.services.medical_report_errors import MedicalReportConflictError
+from app.services.medical_report_service import (
+    MedicalReportService,
+    validate_report_context,
 )
 
 _STATUS_TO_INT = {
@@ -71,6 +81,7 @@ _CONTENT_TO_INT = {
     MessageContentType.file: 3,
 }
 _CONTENT_FROM_INT = {value: key for key, value in _CONTENT_TO_INT.items()}
+_LOGGER = logging.getLogger(__name__)
 
 _CONSULTATION_SELECT = """
 SELECT
@@ -143,9 +154,11 @@ class AIConsultationService:
         self,
         session: Session,
         flow_service: ConsultationFlow,
+        medical_report_service: MedicalReportService | None = None,
     ) -> None:
         self._session = session
         self._flow = flow_service
+        self._medical_report_service = medical_report_service
 
     def create(
         self,
@@ -243,6 +256,150 @@ class AIConsultationService:
         if row is None:
             raise ConsultationNotFoundError("consultation was not found")
         return _consultation_read(row)
+
+    def complete(
+        self,
+        patient_id: int,
+        consultation_id: int,
+    ) -> CompleteAIConsultationResponse:
+        """Complete an ongoing consultation and attempt automatic report generation."""
+
+        try:
+            locked = self._session.execute(
+                text(
+                    "SELECT id, status FROM ai_consultation "
+                    "WHERE id = :consultation_id "
+                    "AND patient_id = :patient_id FOR UPDATE"
+                ),
+                {
+                    "consultation_id": consultation_id,
+                    "patient_id": patient_id,
+                },
+            ).mappings().first()
+            if locked is None:
+                raise ConsultationNotFoundError("consultation was not found")
+
+            status = _STATUS_FROM_INT.get(locked["status"])
+            if status is None:
+                raise ConsultationStateError("consultation status is invalid")
+            if status == ConsultationStatus.cancelled:
+                raise ConsultationConflictError("consultation is cancelled")
+
+            if status == ConsultationStatus.ongoing:
+                context = restore_report_context(
+                    self._session,
+                    consultation_id,
+                    patient_id=patient_id,
+                )
+                try:
+                    validate_report_context(context)
+                except MedicalReportConflictError as exc:
+                    raise ConsultationIncompleteError(
+                        "consultation still requires more information"
+                    ) from exc
+                result = self._session.execute(
+                    text(
+                        "UPDATE ai_consultation SET "
+                        "status = 1, ended_at = CURRENT_TIMESTAMP "
+                        "WHERE id = :consultation_id "
+                        "AND patient_id = :patient_id AND status = 0"
+                    ),
+                    {
+                        "consultation_id": consultation_id,
+                        "patient_id": patient_id,
+                    },
+                )
+                if result.rowcount != 1:
+                    raise ConsultationConflictError(
+                        "consultation changed concurrently"
+                    )
+                self._session.commit()
+            else:
+                # Already completed: release the lock before report generation.
+                self._session.rollback()
+        except MedicalReportConflictError as exc:
+            self._session.rollback()
+            raise ConsultationIncompleteError(
+                "consultation still requires more information"
+            ) from exc
+        except (
+            ConsultationNotFoundError,
+            ConsultationConflictError,
+            ConsultationStateError,
+        ):
+            self._session.rollback()
+            raise
+        except SQLAlchemyError as exc:
+            self._session.rollback()
+            raise ConsultationUnavailableError(
+                "consultation persistence is unavailable"
+            ) from exc
+
+        return self._completion_response(patient_id, consultation_id)
+
+    def cancel(
+        self,
+        patient_id: int,
+        consultation_id: int,
+    ) -> AIConsultationRead:
+        """Cancel an ongoing consultation without generating a report."""
+
+        try:
+            locked = self._session.execute(
+                text(
+                    "SELECT id, status FROM ai_consultation "
+                    "WHERE id = :consultation_id "
+                    "AND patient_id = :patient_id FOR UPDATE"
+                ),
+                {
+                    "consultation_id": consultation_id,
+                    "patient_id": patient_id,
+                },
+            ).mappings().first()
+            if locked is None:
+                raise ConsultationNotFoundError("consultation was not found")
+
+            status = _STATUS_FROM_INT.get(locked["status"])
+            if status is None:
+                raise ConsultationStateError("consultation status is invalid")
+            if status == ConsultationStatus.completed:
+                raise ConsultationConflictError(
+                    "consultation is already completed"
+                )
+            if status == ConsultationStatus.ongoing:
+                result = self._session.execute(
+                    text(
+                        "UPDATE ai_consultation SET "
+                        "status = 2, ended_at = CURRENT_TIMESTAMP "
+                        "WHERE id = :consultation_id "
+                        "AND patient_id = :patient_id AND status = 0"
+                    ),
+                    {
+                        "consultation_id": consultation_id,
+                        "patient_id": patient_id,
+                    },
+                )
+                if result.rowcount != 1:
+                    raise ConsultationConflictError(
+                        "consultation changed concurrently"
+                    )
+                self._session.commit()
+            else:
+                self._session.rollback()
+        except (
+            ConsultationNotFoundError,
+            ConsultationConflictError,
+            ConsultationStateError,
+        ):
+            self._session.rollback()
+            raise
+        except SQLAlchemyError as exc:
+            self._session.rollback()
+            raise ConsultationUnavailableError(
+                "consultation persistence is unavailable"
+            ) from exc
+
+        return self.get_detail(patient_id, consultation_id)
 
     def list_messages(
         self,
@@ -672,11 +829,61 @@ class AIConsultationService:
         patient_message = message_from_row(turn.patient)
         reply_message = message_from_row(turn.reply)
         consultation = self.get_detail(patient_id, consultation_id)
+        report, report_generation_failed = self._report_after_completion(
+            patient_id,
+            consultation_id,
+            consultation.status,
+        )
         return SendAIConsultationMessageResponse(
             patient_message=patient_message,
             reply_message=reply_message,
             consultation=consultation,
+            report=report,
+            report_generation_failed=report_generation_failed,
         )
+
+    def _completion_response(
+        self,
+        patient_id: int,
+        consultation_id: int,
+    ) -> CompleteAIConsultationResponse:
+        consultation = self.get_detail(patient_id, consultation_id)
+        report, report_generation_failed = self._report_after_completion(
+            patient_id,
+            consultation_id,
+            consultation.status,
+        )
+        return CompleteAIConsultationResponse(
+            **consultation.model_dump(),
+            report=report,
+            report_generation_failed=report_generation_failed,
+        )
+
+    def _report_after_completion(
+        self,
+        patient_id: int,
+        consultation_id: int,
+        status: ConsultationStatus,
+    ) -> tuple[MedicalReportDetail | None, bool]:
+        if (
+            status != ConsultationStatus.completed
+            or self._medical_report_service is None
+        ):
+            return None, False
+
+        try:
+            report = self._medical_report_service.generate_report(
+                patient_id,
+                consultation_id,
+            )
+            return report, False
+        except Exception:
+            self._session.rollback()
+            _LOGGER.exception(
+                "Automatic report generation failed for consultation %s",
+                consultation_id,
+            )
+            return None, True
 
     @staticmethod
     def _validate_new_messages(

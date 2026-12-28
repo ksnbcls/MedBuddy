@@ -14,6 +14,7 @@ from app.schemas.enums import (
     MessageSenderType,
     RiskLevel,
 )
+from app.schemas.report import MedicalReportDetail
 
 DEFAULT_CONSULTATION_TITLE = "AI 智能问诊"
 
@@ -109,11 +110,20 @@ class SendAIConsultationMessageRequest(PatientMessageCreateRequest):
 
 
 class SendAIConsultationMessageResponse(CamelModel):
-    """The persisted public message pair and current consultation summary."""
+    """The persisted message pair, consultation, and any automatic report outcome."""
 
     patient_message: ConsultationMessage
     reply_message: ConsultationMessage
     consultation: AIConsultationRead
+    report: MedicalReportDetail | None = None
+    report_generation_failed: bool = False
+
+
+class CompleteAIConsultationResponse(AIConsultationRead):
+    """The completed consultation plus its automatic report outcome."""
+
+    report: MedicalReportDetail | None = None
+    report_generation_failed: bool = False
 
 
 class AIConsultationMessagePage(CamelModel):

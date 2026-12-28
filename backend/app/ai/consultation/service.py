@@ -7,6 +7,9 @@ from datetime import UTC, datetime
 from app.ai.consultation.guide_agent import GuideAgent
 from app.ai.consultation.intake_agent import IntakeAgent
 from app.ai.consultation.risk_agent import RiskAgent
+from app.ai.consultation.specialist_agent import SpecialistAgentPool
+from app.ai.consultation.specialty_registry import SpecialtyRegistry
+from app.ai.consultation.specialty_router import SpecialtyRouter
 from app.ai.consultation.schemas import (
     ConsultationEndReason,
     ConsultationTurnResult,
@@ -242,11 +245,23 @@ class ConsultationFlowService:
         self,
         llm_client: LLMClient,
         skill_registry: SkillRegistry | None = None,
+        specialty_registry: SpecialtyRegistry | None = None,
     ) -> None:
         self._skill_registry = skill_registry or SkillRegistry()
+        self._specialty_registry = (
+            specialty_registry or SpecialtyRegistry()
+        )
+        self._router = SpecialtyRouter(
+            self._skill_registry,
+            self._specialty_registry,
+        )
         self._intake_agent = IntakeAgent(llm_client)
         self._risk_agent = RiskAgent(llm_client)
         self._guide_agent = GuideAgent(llm_client)
+        self._specialist_agents = SpecialistAgentPool(
+            llm_client,
+            self._specialty_registry,
+        )
 
     def handle_patient_message(
         self,
@@ -260,7 +275,8 @@ class ConsultationFlowService:
         The original context is changed only after all agent calls and safety
         checks succeed. A model or validation failure therefore leaves the
         previous state and message history untouched. When ``skill_id`` is
-        supplied, the persisted Skill is used instead of selecting a new one.
+        supplied, the persisted skill or specialty is used instead of routing
+        again. This is how the first-turn specialty lock is preserved.
         """
 
         working = context.model_copy(deep=True)
@@ -274,9 +290,13 @@ class ConsultationFlowService:
             or patient_message.content
         )
         skill = (
-            self._skill_registry.get(skill_id)
+            self._router.get(skill_id)
             if skill_id is not None
-            else self._skill_registry.select(chief_complaint)
+            else self._router.select(chief_complaint)
+        )
+        guide_agent = (
+            self._specialist_agents.get(skill.id)
+            or self._guide_agent
         )
 
         intake_task = AgentTask[IntakeAgentInput](
@@ -367,7 +387,7 @@ class ConsultationFlowService:
             run_id=working.run_id,
             consultation_id=working.consultation_id,
             source_agent=_SERVICE_AGENT_NAME,
-            target_agent=GuideAgent.name,
+            target_agent=guide_agent.name,
             intent="guide_consultation",
             payload=GuideAgentInput(
                 patient_message=patient_message.content,
@@ -378,7 +398,7 @@ class ConsultationFlowService:
                 must_end=not missing_topics,
             ),
         )
-        guide_output: GuideAgentOutput = self._guide_agent.execute(
+        guide_output: GuideAgentOutput = guide_agent.execute(
             guide_task,
             working,
         ).payload
@@ -443,7 +463,7 @@ class ConsultationFlowService:
             (
                 _SERVICE_AGENT_NAME
                 if used_fallback
-                else GuideAgent.name
+                else guide_agent.name
             ),
         )
 

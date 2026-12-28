@@ -6,9 +6,11 @@ from typing import Annotated
 
 from fastapi import Depends, HTTPException, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
+from sqlalchemy import text
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
+from app.ai.consultation.report_generator import ReportGenerator
 from app.ai.consultation.service import ConsultationFlowService
 from app.ai.openai_compatible import OpenAICompatibleLLMClient
 from app.core.config import get_settings
@@ -25,6 +27,10 @@ from app.services.auth_service import (
     AuthenticationError,
     AuthorizationError,
 )
+from app.services.doctor_report_review_service import (
+    DoctorReportReviewService,
+)
+from app.services.medical_report_service import MedicalReportService
 
 _bearer = HTTPBearer(auto_error=False)
 _UNAUTHORIZED_HEADERS = {"WWW-Authenticate": "Bearer"}
@@ -106,6 +112,38 @@ def get_current_patient_id(
     return principal.patient_id
 
 
+def get_current_doctor_id(
+    principal: Annotated[AuthenticatedAccount, Depends(get_current_account)],
+    db: Annotated[Session, Depends(get_db)],
+) -> int:
+    """Resolve the active doctor profile for the authenticated doctor role."""
+
+    if "doctor" not in principal.roles:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Doctor role is required",
+        )
+    try:
+        row = db.execute(
+            text(
+                "SELECT id, status FROM doctor "
+                "WHERE account_id = :account_id"
+            ),
+            {"account_id": principal.account_id},
+        ).mappings().first()
+    except SQLAlchemyError:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Doctor profile service is unavailable",
+        ) from None
+    if row is None or row["status"] != 1:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Doctor profile is unavailable",
+        )
+    return int(row["id"])
+
+
 def get_llm_client() -> OpenAICompatibleLLMClient:
     settings = get_settings()
     api_key = (
@@ -131,5 +169,29 @@ def get_ai_consultation_service(
         ConsultationFlowService,
         Depends(get_consultation_flow_service),
     ],
+    report_service: Annotated[
+        MedicalReportService,
+        Depends(get_medical_report_service),
+    ],
 ) -> AIConsultationService:
-    return AIConsultationService(db, flow_service)
+    return AIConsultationService(db, flow_service, report_service)
+
+
+def get_doctor_report_review_service(
+    db: Annotated[Session, Depends(get_db)],
+) -> DoctorReportReviewService:
+    return DoctorReportReviewService(db)
+
+
+def get_report_generator() -> ReportGenerator:
+    return ReportGenerator(get_llm_client())
+
+
+def get_medical_report_service(
+    db: Annotated[Session, Depends(get_db)],
+    report_generator: Annotated[
+        ReportGenerator,
+        Depends(get_report_generator),
+    ],
+) -> MedicalReportService:
+    return MedicalReportService(db, report_generator)

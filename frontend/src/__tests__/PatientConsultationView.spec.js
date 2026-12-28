@@ -8,11 +8,35 @@ import PatientConsultationView from '../views/patient/PatientConsultationView.vu
 import router from '../router'
 import { useAuthStore } from '../stores/auth'
 import { useReportsStore } from '../stores/reports'
+import {
+  cancelAiConsultation,
+  completeAiConsultation,
+  createAiConsultation,
+  getAiConsultation,
+  listAiConsultationMessages,
+  listAiConsultations,
+  sendAiConsultationMessage,
+} from '@/api/aiConsultations'
+import { listPatientReports } from '@/api/patientReports'
+
+vi.mock('@/api/aiConsultations', () => ({
+  cancelAiConsultation: vi.fn(),
+  completeAiConsultation: vi.fn(),
+  createAiConsultation: vi.fn(),
+  getAiConsultation: vi.fn(),
+  listAiConsultationMessages: vi.fn(),
+  listAiConsultations: vi.fn(),
+  sendAiConsultationMessage: vi.fn(),
+}))
+
+vi.mock('@/api/patientReports', () => ({
+  listPatientReports: vi.fn(),
+}))
 
 function mountView() {
   const pinia = createPinia()
   setActivePinia(pinia)
-  useAuthStore(pinia).login({ account: '13800002048', password: '123456' })
+  useAuthStore(pinia).loginPreview({ account: '13800002048', password: '123456' })
 
   return mount(PatientConsultationView, {
     global: {
@@ -29,6 +53,14 @@ if (typeof window !== 'undefined') {
 describe('患者端 AI 智能问诊', () => {
   beforeEach(() => {
     window.localStorage.clear()
+    createAiConsultation.mockReset()
+    listAiConsultations.mockReset()
+    getAiConsultation.mockReset()
+    listAiConsultationMessages.mockReset()
+    sendAiConsultationMessage.mockReset()
+    completeAiConsultation.mockReset()
+    cancelAiConsultation.mockReset()
+    listPatientReports.mockReset()
   })
   it('展示欢迎引导、快捷症状与患者信息', async () => {
     const wrapper = mountView()
@@ -145,6 +177,15 @@ describe('患者端 AI 智能问诊', () => {
     expect(generated.content.advice.length).toBeGreaterThan(0)
     expect(generated.history.some((item) => item.action === 'created')).toBe(true)
     expect(window.localStorage.getItem('medbuddy:consultation-reports')).toBeNull()
+
+    expect(createAiConsultation).not.toHaveBeenCalled()
+    expect(listAiConsultations).not.toHaveBeenCalled()
+    expect(getAiConsultation).not.toHaveBeenCalled()
+    expect(listAiConsultationMessages).not.toHaveBeenCalled()
+    expect(sendAiConsultationMessage).not.toHaveBeenCalled()
+    expect(completeAiConsultation).not.toHaveBeenCalled()
+    expect(cancelAiConsultation).not.toHaveBeenCalled()
+    expect(listPatientReports).not.toHaveBeenCalled()
 
     confirmSpy.mockRestore()
   })

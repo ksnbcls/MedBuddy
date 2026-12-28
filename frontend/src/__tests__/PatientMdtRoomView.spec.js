@@ -17,7 +17,7 @@ if (typeof window !== 'undefined') {
 async function mountRoom(taskId = 'MDT-20261207-01') {
   const pinia = createPinia()
   setActivePinia(pinia)
-  useAuthStore(pinia).login({ account: '13800002048', password: '123456' })
+  useAuthStore(pinia).loginPreview({ account: '13800002048', password: '123456' })
   await router.push(`/mdt-room/${taskId}`)
   await flushPromises()
 
