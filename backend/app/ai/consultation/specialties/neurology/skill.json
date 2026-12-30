@@ -1,0 +1,90 @@
+{
+  "id": "neurology",
+  "name": "神经内科问诊",
+  "description": "神经内科专科 Agent 使用的头晕、头痛、麻木、无力、抽搐、言语异常等神经系统问题动态问诊规则。",
+  "keywords": [
+    "头晕",
+    "眩晕",
+    "头痛",
+    "头疼",
+    "偏头痛",
+    "麻木",
+    "肢体无力",
+    "手脚无力",
+    "抽搐",
+    "癫痫",
+    "晕厥",
+    "言语不清",
+    "说话含糊",
+    "吞咽困难",
+    "走路不稳",
+    "共济失调",
+    "记忆力下降",
+    "意识改变",
+    "面瘫",
+    "口角歪斜"
+  ],
+  "topics": [
+    {
+      "key": "onset_course",
+      "label": "起病时间与病程",
+      "guidance": "确认头晕、头痛、无力或其他神经症状何时开始、持续多久，以及是突然还是逐渐出现。",
+      "required": true,
+      "completion": {
+        "symptom_fields": ["duration"]
+      }
+    },
+    {
+      "key": "headache_dizziness",
+      "label": "头痛或头晕特点",
+      "guidance": "确认头痛或头晕的性质、部位、持续时间、发作频率和严重程度。",
+      "required": true,
+      "completion": {
+        "note_tags": ["头痛头晕特点"]
+      }
+    },
+    {
+      "key": "neurologic_deficits",
+      "label": "神经系统症状",
+      "guidance": "确认是否有肢体麻木、无力、言语不清、口角歪斜、吞咽困难、抽搐、视力或意识改变；明确否认也要记录。",
+      "required": true,
+      "completion": {
+        "note_tags": ["神经系统症状"]
+      }
+    },
+    {
+      "key": "associated_symptoms",
+      "label": "伴随症状",
+      "guidance": "确认是否伴随恶心、呕吐、发热、胸痛、心悸或外伤；明确否认也要记录。",
+      "required": true,
+      "completion": {
+        "note_tags": ["伴随症状"]
+      }
+    },
+    {
+      "key": "triggers",
+      "label": "诱因",
+      "guidance": "确认体位变化、劳累、情绪、睡眠、外伤或药物等可能诱因；明确否认也要记录。",
+      "required": true,
+      "completion": {
+        "note_tags": ["诱因"]
+      }
+    },
+    {
+      "key": "history",
+      "label": "相关既往史",
+      "guidance": "确认高血压、糖尿病、脑血管病、癫痫、偏头痛、外伤或手术史；患者明确否认也要记录。",
+      "required": true,
+      "completion": {
+        "reported_list_fields": ["medical_history"]
+      }
+    }
+  ],
+  "red_flag_hints": [
+    "突发一侧肢体无力、面部歪斜或言语不清",
+    "突发剧烈头痛或头痛伴意识改变",
+    "抽搐、意识丧失或明显意识模糊",
+    "突然视力丧失、复视或走路严重不稳",
+    "头部外伤后出现头痛、呕吐或意识变化"
+  ]
+}

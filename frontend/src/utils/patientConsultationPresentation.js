@@ -29,6 +29,17 @@ const CONTENT_TYPE_LABELS = {
   file: '文件',
 }
 
+const AGENT_LABELS = {
+  guide_agent: '全科智能体',
+  consultation_flow: '会诊协调智能体',
+  cardiology_agent: '心血管智能体',
+  respiratory_agent: '呼吸智能体',
+  neurology_agent: '神经内科智能体',
+  pharmacy_agent: '用药安全智能体',
+  dermatology_agent: '皮肤科智能体',
+  ophthalmology_agent: '眼科智能体',
+}
+
 export function consultationStatusLabel(status) {
   return CONSULTATION_STATUS_META[status]?.label ?? status ?? '—'
 }
@@ -59,6 +70,11 @@ export function messageSenderLabel(senderType) {
 
 export function messageContentTypeLabel(contentType) {
   return CONTENT_TYPE_LABELS[contentType] ?? contentType ?? '内容'
+}
+
+export function agentDisplayName(agentName) {
+  if (!agentName) return 'AI 主智能体'
+  return AGENT_LABELS[agentName] ?? agentName
 }
 
 export function errorStatus(error) {

@@ -10,6 +10,7 @@ from app.ai.consultation.prompting import (
     public_message_history,
     read_prompt,
     require_llm_client,
+    serialize_patient_context,
 )
 from app.ai.consultation.report_schemas import ReportNarrative
 from app.ai.context import RunContext
@@ -26,6 +27,7 @@ from app.schemas.enums import (
     MessageSenderType,
     RiskLevel,
 )
+from app.schemas.patient_clinical_context import PatientClinicalContext
 from app.schemas.report import (
     DEFAULT_REPORT_DISCLAIMER,
     ReportContent,
@@ -245,6 +247,117 @@ def _patient_sections(state: ConsultationState) -> list[ReportSection]:
     ]
 
 
+def _join_record_items(items: list[str]) -> str:
+    return "、".join(item.strip() for item in items if item.strip())
+
+
+def _patient_background_section(
+    patient_context: PatientClinicalContext | None,
+) -> list[ReportSection]:
+    """Render backend clinical records separately from current patient facts."""
+
+    if patient_context is None:
+        return []
+    profile = patient_context.health_profile
+    cases = patient_context.recent_cases
+    profile_has_data = profile is not None and any(
+        (
+            profile.allergies,
+            profile.chronic_diseases,
+            profile.medical_history,
+            profile.surgeries,
+        )
+    )
+    if not profile_has_data and not cases:
+        return []
+
+    items = [
+        "以下内容来自患者后台健康档案与历史病例，仅作参考，"
+        "不等同于本次问诊患者自述。"
+    ]
+    demographics = patient_context.demographics
+    demographic_parts = []
+    if demographics.age_years is not None:
+        demographic_parts.append(f"年龄：{demographics.age_years} 岁")
+    if demographics.gender:
+        demographic_parts.append(f"性别：{demographics.gender}")
+    if demographics.blood_type:
+        demographic_parts.append(f"血型：{demographics.blood_type}")
+    if demographics.height_cm is not None:
+        demographic_parts.append(f"身高：{demographics.height_cm:g} cm")
+    if demographics.weight_kg is not None:
+        demographic_parts.append(f"体重：{demographics.weight_kg:g} kg")
+    if demographic_parts:
+        items.append(f"基本信息：{'；'.join(demographic_parts)}。")
+
+    if profile is not None:
+        profile_parts = []
+        for label, values in (
+            ("过敏史", profile.allergies),
+            ("慢性病", profile.chronic_diseases),
+            ("既往史", profile.medical_history),
+            ("手术史", profile.surgeries),
+        ):
+            text = _join_record_items(values)
+            if text:
+                profile_parts.append(f"{label}：{text}")
+        if profile_parts:
+            items.append(f"后台健康档案：{'；'.join(profile_parts)}。")
+        else:
+            items.append("后台健康档案：未记录明确内容。")
+    else:
+        items.append("后台健康档案：未记录。")
+
+    for index, case in enumerate(cases, start=1):
+        parts = [
+            f"历史病例 {index}：{case.visit_date.isoformat()}"
+            f"（{case.visit_type}，{case.status}）"
+        ]
+        if case.chief_complaint:
+            parts.append(f"主诉：{case.chief_complaint}")
+        if case.symptoms:
+            parts.append(f"症状：{_join_record_items(case.symptoms)}")
+        if case.diagnosis:
+            parts.append(f"诊断记录：{case.diagnosis}")
+        if case.treatment:
+            parts.append(f"处理：{case.treatment}")
+        medication_parts = []
+        for medication in case.medications:
+            detail = medication.name
+            if medication.dosage:
+                detail += f"（{medication.dosage}"
+                if medication.frequency:
+                    detail += f"，{medication.frequency}"
+                detail += "）"
+            elif medication.frequency:
+                detail += f"（{medication.frequency}）"
+            medication_parts.append(detail)
+        if medication_parts:
+            parts.append(f"用药：{'、'.join(medication_parts)}")
+        follow_up_parts = []
+        for follow_up in case.follow_ups:
+            detail = "：".join(
+                item
+                for item in (follow_up.date, follow_up.note)
+                if item
+            )
+            if detail:
+                follow_up_parts.append(detail)
+        if follow_up_parts:
+            parts.append(f"随访：{'；'.join(follow_up_parts)}")
+        if case.notes:
+            parts.append(f"备注：{case.notes}")
+        items.append("；".join(parts))
+
+    return [
+        ReportSection(
+            key="patient_background",
+            title="后台健康档案与历史病例（非本次问诊采集）",
+            items=items,
+        )
+    ]
+
+
 def _risk_section(state: ConsultationState) -> ReportSection:
     items = [f"当前风险等级：{_risk_label(state.risk_level)}。"]
     for flag in state.red_flags:
@@ -439,6 +552,7 @@ class ReportGenerator:
                 ),
                 "conversation": public_messages,
                 "riskAdvice": context.risk_advice,
+                "patientContext": serialize_patient_context(context),
             },
         )
         response = self._llm_client.generate(request)
@@ -453,6 +567,7 @@ class ReportGenerator:
         state = context.state
         sections = [
             *_patient_sections(state),
+            *_patient_background_section(context.patient_context),
             _risk_section(state),
             _information_gap_section(state),
             _ai_section(state, narrative),

@@ -2,8 +2,11 @@
 
 from app.schemas.ai_consultation import (
     DEFAULT_CONSULTATION_TITLE,
+    AIConsultationAttachmentUploadResponse,
+    CompleteAIConsultationRequest,
     ConsultationCreateRequest,
     ConsultationMessage,
+    MessageAttachment,
     PatientMessageCreateRequest,
 )
 from app.schemas.base import CamelModel
@@ -24,6 +27,14 @@ from app.schemas.enums import (
     ReportType,
     RiskLevel,
 )
+from app.schemas.patient_clinical_context import (
+    PatientCaseContext,
+    PatientCaseFollowUpContext,
+    PatientCaseMedicationContext,
+    PatientClinicalContext,
+    PatientDemographicsContext,
+    PatientHealthProfileContext,
+)
 from app.schemas.report import (
     DEFAULT_REPORT_DISCLAIMER,
     MedicalReportDetail,
@@ -35,7 +46,9 @@ from app.schemas.report import (
 
 __all__ = [
     "AIInference",
+    "AIConsultationAttachmentUploadResponse",
     "CamelModel",
+    "CompleteAIConsultationRequest",
     "ConfidenceLevel",
     "ConsultationCreateRequest",
     "ConsultationMessage",
@@ -47,8 +60,15 @@ __all__ = [
     "MedicalReportListItem",
     "MedicalReportListResponse",
     "MedicationInfo",
+    "MessageAttachment",
     "MessageContentType",
     "MessageSenderType",
+    "PatientCaseContext",
+    "PatientCaseFollowUpContext",
+    "PatientCaseMedicationContext",
+    "PatientClinicalContext",
+    "PatientDemographicsContext",
+    "PatientHealthProfileContext",
     "PatientMessageCreateRequest",
     "PatientReportedInfo",
     "RedFlag",

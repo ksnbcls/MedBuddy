@@ -10,6 +10,21 @@ export function getDoctorReportDetail(reportId) {
   return request.get(`/doctor/medical-reports/${encodeURIComponent(reportId)}`)
 }
 
+export function downloadDoctorReportAttachment(
+  reportId,
+  attachmentId,
+  { silent = false } = {},
+) {
+  return request.get(
+    `/doctor/medical-reports/${encodeURIComponent(reportId)}/attachments/${encodeURIComponent(attachmentId)}`,
+    {
+      responseType: 'blob',
+      timeout: 60000,
+      skipErrorMessage: silent,
+    },
+  )
+}
+
 export function approveDoctorReport(reportId, { comment } = {}) {
   const normalizedComment = typeof comment === 'string' ? comment.trim() : ''
   return request.post(

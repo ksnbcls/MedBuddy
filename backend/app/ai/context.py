@@ -9,6 +9,7 @@ from pydantic import Field, model_validator
 from app.schemas.ai_consultation import ConsultationMessage
 from app.schemas.base import CamelModel
 from app.schemas.consultation_state import ConsultationState
+from app.schemas.patient_clinical_context import PatientClinicalContext
 
 
 class RunContext(CamelModel):
@@ -30,6 +31,7 @@ class RunContext(CamelModel):
     state: ConsultationState = Field(default_factory=ConsultationState)
     messages: list[ConsultationMessage] = Field(default_factory=list)
     risk_advice: str | None = None
+    patient_context: PatientClinicalContext | None = None
 
     @model_validator(mode="after")
     def deep_copy_initial_data(self) -> "RunContext":
@@ -37,4 +39,6 @@ class RunContext(CamelModel):
         self.messages = [
             message.model_copy(deep=True) for message in self.messages
         ]
+        if self.patient_context is not None:
+            self.patient_context = self.patient_context.model_copy(deep=True)
         return self

@@ -1,0 +1,91 @@
+{
+  "id": "pharmacy",
+  "name": "用药安全问诊",
+  "description": "用药安全专科 Agent 使用的药物清单、用药目的、依从性、不良反应、相互作用和过敏史动态问诊规则。",
+  "keywords": [
+    "用药",
+    "服药",
+    "吃药",
+    "药物",
+    "副作用",
+    "不良反应",
+    "漏服",
+    "重复用药",
+    "药物相互作用",
+    "药物过敏",
+    "剂量",
+    "降压药",
+    "降糖药",
+    "阿司匹林",
+    "华法林",
+    "他汀",
+    "抗生素",
+    "安眠药",
+    "止痛药",
+    "中药",
+    "保健品"
+  ],
+  "topics": [
+    {
+      "key": "medication_list",
+      "label": "当前用药清单",
+      "guidance": "确认目前正在使用的药物名称、剂量和频次，包括处方药、非处方药、中药和保健品；明确否认也要记录。",
+      "required": true,
+      "completion": {
+        "note_tags": ["用药清单"]
+      }
+    },
+    {
+      "key": "indication",
+      "label": "用药目的",
+      "guidance": "确认每种药物用于治疗什么疾病或症状，以及是医生开具还是自行购买。",
+      "required": true,
+      "completion": {
+        "note_tags": ["用药目的"]
+      }
+    },
+    {
+      "key": "adherence",
+      "label": "用药依从性",
+      "guidance": "确认是否按时按量服药、是否漏服或自行加量、减量、停药。",
+      "required": true,
+      "completion": {
+        "note_tags": ["用药依从性"]
+      }
+    },
+    {
+      "key": "adverse_effects",
+      "label": "药物不良反应",
+      "guidance": "确认用药后是否出现皮疹、瘙痒、恶心、头晕、出血、心慌等不适；明确否认也要记录。",
+      "required": true,
+      "completion": {
+        "note_tags": ["药物不良反应"]
+      }
+    },
+    {
+      "key": "interactions",
+      "label": "联合用药与相互作用",
+      "guidance": "确认是否同时服用其他药物、中药或保健品，以及是否咨询过医生或药师。",
+      "required": true,
+      "completion": {
+        "note_tags": ["药物相互作用"]
+      }
+    },
+    {
+      "key": "allergy_history",
+      "label": "药物过敏史",
+      "guidance": "确认是否有药物过敏史、具体药物名称和过敏表现；明确否认也要记录。",
+      "required": true,
+      "completion": {
+        "note_tags": ["过敏史"]
+      }
+    }
+  ],
+  "red_flag_hints": [
+    "服药后出现呼吸困难、喉头水肿、意识异常或严重皮疹",
+    "服用抗凝或抗血小板药后出现明显出血",
+    "误服、超量服药或重复服用同类药物",
+    "长期使用激素、免疫抑制剂或多种处方药且出现明显不适",
+    "药物不良反应迅速加重"
+  ]
+}

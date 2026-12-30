@@ -15,7 +15,7 @@ from app.schemas.consultation_state import (
     PatientReportedInfo,
     RedFlag,
 )
-from app.schemas.enums import RiskLevel
+from app.schemas.enums import MessageContentType, RiskLevel
 
 GENERAL_SKILL_ID = "general"
 
@@ -105,6 +105,7 @@ class ConsultationSkill(CamelModel):
 
 class IntakeAgentInput(CamelModel):
     patient_message: str = Field(min_length=1, max_length=2000)
+    patient_content_type: MessageContentType = MessageContentType.text
     skill: ConsultationSkill
 
 
@@ -115,6 +116,7 @@ class IntakeAgentOutput(CamelModel):
 
 class RiskAgentInput(CamelModel):
     patient_message: str = Field(min_length=1, max_length=2000)
+    patient_content_type: MessageContentType = MessageContentType.text
     skill: ConsultationSkill
 
 
@@ -146,6 +148,7 @@ class RiskAgentOutput(CamelModel):
 
 class GuideAgentInput(CamelModel):
     patient_message: str = Field(min_length=1, max_length=2000)
+    patient_content_type: MessageContentType = MessageContentType.text
     skill: ConsultationSkill
     unclear_information: list[str] = Field(default_factory=list)
     risk_assessment: RiskAgentOutput

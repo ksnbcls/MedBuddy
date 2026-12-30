@@ -52,6 +52,8 @@ class Settings(BaseSettings):
     llm_model: str = "deepseek-chat"
     llm_timeout_seconds: float = Field(default=60.0, gt=0, le=600)
 
+    file_storage_dir: Path = Field(default=BACKEND_DIR / "storage")
+
     @property
     def database_url(self) -> URL:
         """Build the SQLAlchemy URL with URL.create instead of string concatenation."""

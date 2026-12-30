@@ -10,10 +10,12 @@ import {
   cancelAiConsultation,
   completeAiConsultation,
   createAiConsultation,
+  downloadAiConsultationAttachment,
   getAiConsultation,
   listAiConsultationMessages,
   listAiConsultations,
   sendAiConsultationMessage,
+  uploadAiConsultationAttachment,
 } from '@/api/aiConsultations'
 import { listPatientReports } from '@/api/patientReports'
 import { useAuthStore } from '../stores/auth'
@@ -23,10 +25,12 @@ vi.mock('@/api/aiConsultations', () => ({
   cancelAiConsultation: vi.fn(),
   completeAiConsultation: vi.fn(),
   createAiConsultation: vi.fn(),
+  downloadAiConsultationAttachment: vi.fn(),
   getAiConsultation: vi.fn(),
   listAiConsultationMessages: vi.fn(),
   listAiConsultations: vi.fn(),
   sendAiConsultationMessage: vi.fn(),
+  uploadAiConsultationAttachment: vi.fn(),
 }))
 
 vi.mock('@/api/patientReports', () => ({
@@ -50,6 +54,8 @@ function consultation(overrides = {}) {
     status: 'ongoing',
     riskLevel: 'moderate',
     lastSequenceNo: 2,
+    shouldSuggestEnd: false,
+    informationGaps: [],
     startedAt: '2026-03-01T09:00:00',
     endedAt: null,
     createdAt: '2026-03-01T09:00:00',
@@ -83,6 +89,7 @@ function message(id, sequenceNo, senderType, content, agentName = null) {
     agentName,
     contentType: 'text',
     content,
+    attachments: [],
     createdAt: `2026-03-01T09:0${sequenceNo}:00`,
   }
 }
@@ -171,6 +178,8 @@ function resetApiMocks() {
     consultation({ id: 201, consultationNo: 'AIC-20260301-NEW', title: 'AI 智能问诊' }),
   )
   sendAiConsultationMessage.mockReset().mockResolvedValue(sendResponse())
+  uploadAiConsultationAttachment.mockReset()
+  downloadAiConsultationAttachment.mockReset()
   completeAiConsultation.mockReset().mockResolvedValue(completedResponse())
   cancelAiConsultation.mockReset().mockResolvedValue(cancelledConsultation())
   listPatientReports.mockReset().mockResolvedValue({
@@ -413,6 +422,20 @@ describe('患者端 AI 问诊真实 API', () => {
     expect(wrapper.text()).not.toContain('内部消息不应展示')
   })
 
+  it('专科 Agent 名称按前端中文名称展示', async () => {
+    listAiConsultationMessages.mockResolvedValue(
+      messagePage([
+        patientMessage(),
+        mainMessage(2, 2, '请补充胸痛特点。', 'cardiology_agent'),
+      ]),
+    )
+    const wrapper = await mountView({ queryId: 101 })
+
+    expect(wrapper.text()).toContain('心血管智能体')
+    expect(wrapper.text()).not.toContain('cardiology_agent')
+    expect(wrapper.text()).toContain('AI 主智能体')
+  })
+
   it('修改 URL 为其他问诊 ID 时使用 Token 请求并展示 404，不展示其他患者数据', async () => {
     getAiConsultation.mockRejectedValue({
       apiStatus: 404,
@@ -637,6 +660,7 @@ describe('患者端 AI 问诊真实 API', () => {
   it('结束问诊前确认，成功后更新状态、报告和列表并禁止继续发送', async () => {
     const success = successSpy()
     const confirm = vi.spyOn(ElMessageBox, 'confirm').mockResolvedValue('confirm')
+    getAiConsultation.mockResolvedValue(consultation({ shouldSuggestEnd: true }))
     listAiConsultationMessages.mockResolvedValue(
       messagePage([patientMessage(), mainMessage()]),
     )
@@ -647,12 +671,59 @@ describe('患者端 AI 问诊真实 API', () => {
     await flushPromises()
 
     expect(confirm).toHaveBeenCalledTimes(1)
-    expect(completeAiConsultation).toHaveBeenCalledWith(101)
+    expect(completeAiConsultation).toHaveBeenCalledWith(101, {
+      allowIncomplete: false,
+    })
     expect(success).toHaveBeenCalledWith('问诊已结束，报告已生成，等待医生审核')
     expect(reportStatusText(wrapper)).toBe('待医生审核')
     expect(wrapper.find('.composer__input').attributes('disabled')).toBeDefined()
     expect(wrapper.find('.end-consult-btn').exists()).toBe(false)
     expect(wrapper.find('.cancel-consult-btn').exists()).toBe(false)
+  })
+
+  it('信息不完整时展示待补充项，并允许患者提前结束且保留信息缺口', async () => {
+    const success = successSpy()
+    let confirmMessage = ''
+    const confirm = vi
+      .spyOn(ElMessageBox, 'confirm')
+      .mockImplementation((message) => {
+        confirmMessage = message
+        return Promise.resolve('confirm')
+      })
+    getAiConsultation.mockResolvedValue(
+      consultation({
+        shouldSuggestEnd: false,
+        informationGaps: ['症状特点', '相关既往史'],
+      }),
+    )
+    listAiConsultationMessages.mockResolvedValue(
+      messagePage([patientMessage(), mainMessage()]),
+    )
+    completeAiConsultation.mockResolvedValue(
+      completedResponse({
+        shouldSuggestEnd: false,
+        informationGaps: ['症状特点', '相关既往史'],
+      }),
+    )
+    const wrapper = await mountView({ queryId: 101 })
+
+    expect(wrapper.find('.gap-panel').text()).toContain('结束前待补充')
+    expect(wrapper.find('.gap-panel').text()).toContain('症状特点')
+
+    await wrapper.find('.end-consult-btn').trigger('click')
+    await flushPromises()
+
+    expect(confirm).toHaveBeenCalledTimes(1)
+    expect(confirmMessage).toContain('仍需补充：症状特点、相关既往史')
+    expect(completeAiConsultation).toHaveBeenCalledWith(101, {
+      allowIncomplete: true,
+    })
+    expect(success).toHaveBeenCalledWith(
+      '问诊已提前结束，报告已生成并保留信息缺口，等待医生审核',
+    )
+    expect(reportStatusText(wrapper)).toBe('待医生审核')
+    expect(wrapper.find('.gap-panel').text()).toContain('结束时信息缺口')
+    expect(wrapper.find('.composer__input').attributes('disabled')).toBeDefined()
   })
 
   it('结束问诊返回 409 时提示信息不完整，保持进行中状态', async () => {
@@ -672,6 +743,61 @@ describe('患者端 AI 问诊真实 API', () => {
     expect(wrapper.find('.action-error').text()).toContain('信息尚不完整')
     expect(wrapper.find('.end-consult-btn').exists()).toBe(true)
     expect(wrapper.text()).toContain('进行中')
+  })
+
+  it('上传文件后可用自动生成的内容发送，成功后清空待发送附件', async () => {
+    listAiConsultationMessages.mockResolvedValue(
+      messagePage([patientMessage(), mainMessage()]),
+    )
+    uploadAiConsultationAttachment.mockResolvedValue({
+      uploadId: 'upload-file-1',
+      kind: 'file',
+      fileName: 'report.pdf',
+      mimeType: 'application/pdf',
+      sizeBytes: 12,
+    })
+    const sentFile = {
+      ...patientMessage(3, 3, '已发送文件：report.pdf'),
+      contentType: 'file',
+      attachments: [
+        {
+          id: 901,
+          kind: 'file',
+          fileName: 'report.pdf',
+          mimeType: 'application/pdf',
+          sizeBytes: 12,
+        },
+      ],
+    }
+    sendAiConsultationMessage.mockResolvedValue(
+      sendResponse({ patientMessage: sentFile }),
+    )
+    const wrapper = await mountView({ queryId: 101 })
+    const file = new File(['report-body'], 'report.pdf', {
+      type: 'application/pdf',
+    })
+    const input = wrapper.find('.composer__file-input')
+    Object.defineProperty(input.element, 'files', {
+      value: [file],
+      configurable: true,
+    })
+
+    await input.trigger('change')
+    await flushPromises()
+
+    expect(uploadAiConsultationAttachment).toHaveBeenCalledWith(file)
+    expect(wrapper.find('.composer__attachment').text()).toContain('report.pdf')
+    await wrapper.find('.composer__send').trigger('click')
+    await flushPromises()
+
+    expect(sendAiConsultationMessage).toHaveBeenCalledWith(101, {
+      content: '已发送文件：report.pdf',
+      baseSequenceNo: 2,
+      clientMessageId: expect.any(String),
+      attachmentUploadIds: ['upload-file-1'],
+    })
+    expect(wrapper.find('.composer__attachment').exists()).toBe(false)
+    expect(wrapper.text()).toContain('已发送文件：report.pdf')
   })
 
   it('发送消息返回 422 时保留输入并提示校验失败', async () => {
@@ -732,8 +858,11 @@ describe('患者端 AI 问诊真实 API', () => {
     await wrapper.find('.end-consult-btn').trigger('click')
     await flushPromises()
 
-    expect(warning).toHaveBeenCalledWith('问诊已结束，但报告生成失败，请重试生成报告')
+    expect(warning).toHaveBeenCalledWith('问诊已提前结束，但报告生成失败，请重试生成报告')
     expect(reportStatusText(wrapper)).toBe('报告生成失败')
+    expect(completeAiConsultation).toHaveBeenNthCalledWith(1, 101, {
+      allowIncomplete: true,
+    })
     const retryButton = wrapper.find('.report-retry-btn')
     expect(retryButton.exists()).toBe(true)
 
@@ -742,6 +871,9 @@ describe('患者端 AI 问诊真实 API', () => {
 
     expect(confirm).toHaveBeenCalledTimes(2)
     expect(completeAiConsultation).toHaveBeenCalledTimes(2)
+    expect(completeAiConsultation).toHaveBeenNthCalledWith(2, 101, {
+      allowIncomplete: true,
+    })
     expect(success).toHaveBeenCalledWith('报告已生成，等待医生审核')
     expect(reportStatusText(wrapper)).toBe('待医生审核')
     expect(wrapper.find('.report-retry-btn').exists()).toBe(false)

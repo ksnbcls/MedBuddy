@@ -22,6 +22,7 @@ from app.schemas.enums import (
     ReportReviewStatus,
     ReportType,
 )
+from app.services.ai_attachment_service import AIAttachmentService
 from app.services.ai_consultation_context import message_from_row, try_parse_risk_level
 from app.services.doctor_report_errors import (
     DoctorReportConflictError,
@@ -727,7 +728,17 @@ class DoctorReportReviewService:
             {"consultation_id": consultation_id},
         ).mappings().all()
         try:
-            return [message_from_row(row) for row in rows]
+            attachments_by_message = AIAttachmentService.load_message_attachments(
+                self._session,
+                [row["id"] for row in rows],
+            )
+            return [
+                message_from_row(
+                    row,
+                    attachments=attachments_by_message.get(row["id"], []),
+                )
+                for row in rows
+            ]
         except Exception as exc:
             raise DoctorReportStateError(
                 "AI consultation messages are invalid"

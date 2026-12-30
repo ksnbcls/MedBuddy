@@ -72,6 +72,7 @@ def _append_message(
     sender_type: MessageSenderType,
     content: str,
     agent_name: str | None = None,
+    content_type: MessageContentType = MessageContentType.text,
 ) -> None:
     sequence_no = max(
         (message.sequence_no for message in context.messages),
@@ -83,7 +84,7 @@ def _append_message(
             sequence_no=sequence_no,
             sender_type=sender_type,
             agent_name=agent_name,
-            content_type=MessageContentType.text,
+            content_type=content_type,
             content=content,
             created_at=datetime.now(UTC),
         )
@@ -307,6 +308,7 @@ class ConsultationFlowService:
             intent="extract_patient_facts",
             payload=IntakeAgentInput(
                 patient_message=patient_message.content,
+                patient_content_type=patient_message.content_type,
                 skill=skill,
             ),
         )
@@ -328,6 +330,7 @@ class ConsultationFlowService:
             intent="assess_risk",
             payload=RiskAgentInput(
                 patient_message=patient_message.content,
+                patient_content_type=patient_message.content_type,
                 skill=skill,
             ),
         )
@@ -360,6 +363,7 @@ class ConsultationFlowService:
                 working,
                 MessageSenderType.patient,
                 patient_message.content,
+                content_type=patient_message.content_type,
             )
             _append_message(
                 working,
@@ -391,6 +395,7 @@ class ConsultationFlowService:
             intent="guide_consultation",
             payload=GuideAgentInput(
                 patient_message=patient_message.content,
+                patient_content_type=patient_message.content_type,
                 skill=skill,
                 unclear_information=intake_output.unclear_information,
                 risk_assessment=effective_risk,
@@ -455,6 +460,7 @@ class ConsultationFlowService:
             working,
             MessageSenderType.patient,
             patient_message.content,
+            content_type=patient_message.content_type,
         )
         _append_message(
             working,

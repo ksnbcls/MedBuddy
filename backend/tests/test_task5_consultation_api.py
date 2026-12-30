@@ -35,7 +35,7 @@ from task5_support import (
     seed_account,
 )
 
-_INITIAL_MESSAGE = "最近两周反复胸闷，活动后更明显。"
+_INITIAL_MESSAGE = "最近两周反复胸口闷，感觉憋气，活动后更明显。"
 
 
 def _auth(token: str) -> dict[str, str]:
@@ -125,6 +125,8 @@ def test_create_consultation_is_patient_owned_and_does_not_call_llm(
     assert body["status"] == "ongoing"
     assert body["riskLevel"] is None
     assert body["lastSequenceNo"] == 0
+    assert body["shouldSuggestEnd"] is False
+    assert body["informationGaps"] == []
     assert "patientId" not in body
     assert "stateJson" not in body
     assert "skillId" not in body
@@ -192,6 +194,8 @@ def test_send_runs_real_flow_persists_two_messages_and_state(
     assert body["consultation"]["lastSequenceNo"] == 2
     assert body["consultation"]["riskLevel"] == "low"
     assert body["consultation"]["status"] == "ongoing"
+    assert body["consultation"]["shouldSuggestEnd"] is False
+    assert body["consultation"]["informationGaps"]
     assert len(fake.requests) == 3
 
     messages = _db_messages(task5_session_factory, consultation_id)

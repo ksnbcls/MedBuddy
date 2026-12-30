@@ -2,21 +2,24 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { Cpu, Top } from '@element-plus/icons-vue'
+import { Close, Cpu, Document, Paperclip, Picture, Top } from '@element-plus/icons-vue'
 
 import PageHeader from '@/components/common/PageHeader.vue'
 import {
   cancelAiConsultation,
   completeAiConsultation,
   createAiConsultation,
+  downloadAiConsultationAttachment,
   getAiConsultation,
   listAiConsultationMessages,
   listAiConsultations,
   sendAiConsultationMessage,
+  uploadAiConsultationAttachment,
 } from '@/api/aiConsultations'
 import { listPatientReports } from '@/api/patientReports'
 import { useAuthStore } from '@/stores/auth'
 import {
+  agentDisplayName,
   consultationStatusLabel,
   consultationStatusType,
   formatDateTime,
@@ -34,6 +37,38 @@ const LIST_PAGE_SIZE = 5
 const MESSAGE_PAGE_LIMIT = 200
 const REPORT_PAGE_SIZE = 100
 const MAX_REPORT_PAGES = 20
+const MAX_ATTACHMENTS_PER_MESSAGE = 5
+const MAX_IMAGE_BYTES = 10 * 1024 * 1024
+const MAX_FILE_BYTES = 20 * 1024 * 1024
+const IMAGE_ATTACHMENT_EXTENSIONS = new Set(['jpg', 'jpeg', 'png', 'webp', 'gif'])
+const FILE_ATTACHMENT_EXTENSIONS = new Set([
+  'pdf',
+  'doc',
+  'docx',
+  'xls',
+  'xlsx',
+  'txt',
+  'csv',
+])
+const ATTACHMENT_ACCEPT = [
+  '.jpg',
+  '.jpeg',
+  '.png',
+  '.webp',
+  '.gif',
+  '.pdf',
+  '.doc',
+  '.docx',
+  '.xls',
+  '.xlsx',
+  '.txt',
+  '.csv',
+  'image/jpeg',
+  'image/png',
+  'image/webp',
+  'image/gif',
+  'application/pdf',
+].join(',')
 
 const quickPrompts = [
   { label: '胸闷气短', text: '最近两周反复胸闷、气短，活动后更明显。' },
@@ -72,6 +107,14 @@ const reportLoading = ref(false)
 const reportError = ref('')
 
 const draft = ref('')
+const fileInputRef = ref(null)
+const pendingAttachments = ref([])
+const uploadingAttachments = ref(0)
+const attachmentPreviews = ref({})
+const failedAttachmentPreviews = ref({})
+const attachmentPreviewRequests = new Set()
+const pendingPreviewUrls = new Map()
+const messagePreviewUrls = new Map()
 const sending = ref(false)
 const creating = ref(false)
 const ending = ref(false)
@@ -85,6 +128,7 @@ let reportRequestId = 0
 let syncingQuery = false
 let pendingClientId = ''
 let pendingClientContent = ''
+let pendingAttachmentKey = ''
 
 const isBusy = computed(
   () =>
@@ -109,7 +153,31 @@ const composerDisabled = computed(
     Boolean(selectedStatus.value && selectedStatus.value !== 'ongoing'),
 )
 
-const sendDisabled = computed(() => composerDisabled.value || !draft.value.trim())
+const hasUploadingAttachments = computed(
+  () =>
+    uploadingAttachments.value > 0 ||
+    pendingAttachments.value.some((attachment) => attachment.uploading),
+)
+const hasReadyAttachments = computed(
+  () =>
+    pendingAttachments.value.length > 0 &&
+    pendingAttachments.value.every(
+      (attachment) => attachment.uploadId && !attachment.uploading,
+    ),
+)
+const sendDisabled = computed(
+  () =>
+    composerDisabled.value ||
+    hasUploadingAttachments.value ||
+    (!draft.value.trim() && !pendingAttachments.value.length) ||
+    (pendingAttachments.value.length > 0 && !hasReadyAttachments.value),
+)
+const attachmentDisabled = computed(
+  () =>
+    composerDisabled.value ||
+    hasUploadingAttachments.value ||
+    pendingAttachments.value.length >= MAX_ATTACHMENTS_PER_MESSAGE,
+)
 const quickDisabled = computed(
   () =>
     isBusy.value ||
@@ -127,6 +195,18 @@ const canEndConsultation = computed(
 
 const canCancelConsultation = computed(
   () => isOngoing.value && !messagesLoading.value && !isBusy.value,
+)
+
+const informationGaps = computed(() => selected.value?.informationGaps ?? [])
+
+const completionReady = computed(
+  () => !informationGaps.value.length && Boolean(selected.value?.shouldSuggestEnd),
+)
+
+const allowIncompleteCompletion = computed(
+  () =>
+    Boolean(selected.value) &&
+    (!selected.value.shouldSuggestEnd || informationGaps.value.length > 0),
 )
 
 const visibleMessages = computed(() =>
@@ -153,7 +233,7 @@ const aiAgentNames = computed(() => {
       names.push(message.agentName)
     }
   })
-  return names
+  return names.map((name) => agentDisplayName(name))
 })
 
 const consultStatus = computed(() => {
@@ -284,6 +364,10 @@ function pickConsultation(source) {
     status: source.status,
     riskLevel: source.riskLevel ?? null,
     lastSequenceNo: Number(source.lastSequenceNo ?? 0),
+    shouldSuggestEnd: Boolean(source.shouldSuggestEnd),
+    informationGaps: Array.isArray(source.informationGaps)
+      ? source.informationGaps.filter((item) => typeof item === 'string')
+      : [],
     startedAt: source.startedAt,
     endedAt: source.endedAt ?? null,
     createdAt: source.createdAt,
@@ -343,6 +427,7 @@ function appendMessages(items) {
       existing.add(item.id)
     }
   }
+  ensureMessagePreviews(items)
   scrollToBottom()
 }
 
@@ -364,9 +449,230 @@ function newClientMessageId() {
   })
 }
 
+function formatFileSize(sizeBytes) {
+  const size = Number(sizeBytes)
+  if (!Number.isFinite(size) || size <= 0) return '0 KB'
+  if (size < 1024) return `${size} B`
+  if (size < 1024 * 1024) return `${(size / 1024).toFixed(1)} KB`
+  return `${(size / (1024 * 1024)).toFixed(1)} MB`
+}
+
+function attachmentExtension(fileName) {
+  const match = /\.([^.]+)$/.exec(String(fileName || ''))
+  return match ? match[1].toLowerCase() : ''
+}
+
+function attachmentKind(fileName) {
+  const extension = attachmentExtension(fileName)
+  if (IMAGE_ATTACHMENT_EXTENSIONS.has(extension)) return 'image'
+  if (FILE_ATTACHMENT_EXTENSIONS.has(extension)) return 'file'
+  return ''
+}
+
+function attachmentValidationMessage(file) {
+  if (!file || !file.size) return '附件不能为空'
+  const kind = attachmentKind(file.name)
+  if (!kind) return '仅支持 JPG、PNG、WebP、GIF、PDF、Word、Excel、TXT 和 CSV 文件'
+  if (String(file.name).length > 255) return '附件文件名不能超过 255 个字符'
+  const limit = kind === 'image' ? MAX_IMAGE_BYTES : MAX_FILE_BYTES
+  if (file.size > limit) {
+    return kind === 'image' ? '单张图片不能超过 10 MB' : '单个文件不能超过 20 MB'
+  }
+  return ''
+}
+
+function revokePreviewUrl(url) {
+  if (url && typeof URL.revokeObjectURL === 'function') {
+    URL.revokeObjectURL(url)
+  }
+}
+
+function revokePendingAttachmentPreview(attachment) {
+  if (attachment?.previewUrl) {
+    revokePreviewUrl(attachment.previewUrl)
+    pendingPreviewUrls.delete(attachment.localId)
+  }
+}
+
+function clearPendingAttachments() {
+  for (const attachment of pendingAttachments.value) {
+    revokePendingAttachmentPreview(attachment)
+  }
+  pendingAttachments.value = []
+  uploadingAttachments.value = 0
+}
+
+function attachmentFallbackContent(attachments) {
+  const names = attachments.map((attachment) => attachment.fileName).join('、')
+  const allImages = attachments.every((attachment) => attachment.kind === 'image')
+  return `${allImages ? '已发送图片' : '已发送文件'}：${names}`.slice(0, 2000)
+}
+
+function openAttachmentPicker() {
+  if (attachmentDisabled.value) return
+  fileInputRef.value?.click()
+}
+
+function handleAttachmentInputChange(event) {
+  const files = Array.from(event.target.files || [])
+  event.target.value = ''
+  if (!files.length || attachmentDisabled.value) return
+  const available = MAX_ATTACHMENTS_PER_MESSAGE - pendingAttachments.value.length
+  if (available <= 0) {
+    ElMessage.warning(`每条消息最多添加 ${MAX_ATTACHMENTS_PER_MESSAGE} 个附件`)
+    return
+  }
+  if (files.length > available) {
+    ElMessage.warning(`每条消息最多添加 ${MAX_ATTACHMENTS_PER_MESSAGE} 个附件，已忽略超出部分`)
+  }
+  for (const file of files.slice(0, available)) {
+    addPendingAttachment(file)
+  }
+}
+
+async function addPendingAttachment(file) {
+  const validation = attachmentValidationMessage(file)
+  if (validation) {
+    ElMessage.warning(validation)
+    return
+  }
+  if (pendingAttachments.value.length >= MAX_ATTACHMENTS_PER_MESSAGE) {
+    ElMessage.warning(`每条消息最多添加 ${MAX_ATTACHMENTS_PER_MESSAGE} 个附件`)
+    return
+  }
+
+  const localId = newClientMessageId()
+  const kind = attachmentKind(file.name)
+  const previewUrl =
+    kind === 'image' && typeof URL.createObjectURL === 'function'
+      ? URL.createObjectURL(file)
+      : ''
+  if (previewUrl) pendingPreviewUrls.set(localId, previewUrl)
+  const item = {
+    localId,
+    fileName: file.name,
+    sizeBytes: file.size,
+    kind,
+    mimeType: file.type || '',
+    uploadId: '',
+    uploading: true,
+    previewUrl,
+  }
+  pendingAttachments.value.push(item)
+  uploadingAttachments.value += 1
+
+  try {
+    const uploaded = await uploadAiConsultationAttachment(file)
+    const current = pendingAttachments.value.find(
+      (attachment) => attachment.localId === localId,
+    )
+    if (!current) return
+    current.uploadId = uploaded.uploadId
+    current.kind = uploaded.kind
+    current.fileName = uploaded.fileName
+    current.mimeType = uploaded.mimeType
+    current.sizeBytes = uploaded.sizeBytes
+    current.uploading = false
+  } catch {
+    const current = pendingAttachments.value.find(
+      (attachment) => attachment.localId === localId,
+    )
+    if (current) {
+      revokePendingAttachmentPreview(current)
+      pendingAttachments.value = pendingAttachments.value.filter(
+        (attachment) => attachment.localId !== localId,
+      )
+    }
+  } finally {
+    uploadingAttachments.value = Math.max(0, uploadingAttachments.value - 1)
+  }
+}
+
+function removePendingAttachment(attachment) {
+  if (sending.value || attachment?.uploading) return
+  revokePendingAttachmentPreview(attachment)
+  pendingAttachments.value = pendingAttachments.value.filter(
+    (item) => item.localId !== attachment.localId,
+  )
+}
+
+function messageAttachmentPreview(attachment) {
+  return attachmentPreviews.value[String(attachment?.id)] || ''
+}
+
+function messageAttachmentPreviewFailed(attachment) {
+  return Boolean(failedAttachmentPreviews.value[String(attachment?.id)])
+}
+
+function revokeMessagePreviews() {
+  for (const url of messagePreviewUrls.values()) {
+    revokePreviewUrl(url)
+  }
+  messagePreviewUrls.clear()
+  attachmentPreviews.value = {}
+  failedAttachmentPreviews.value = {}
+  attachmentPreviewRequests.clear()
+}
+
+async function loadMessageAttachmentPreview(attachment) {
+  if (
+    !attachment?.id ||
+    attachment.kind !== 'image' ||
+    attachmentPreviews.value[String(attachment.id)] ||
+    attachmentPreviewRequests.has(String(attachment.id)) ||
+    typeof URL.createObjectURL !== 'function'
+  ) {
+    return
+  }
+  const key = String(attachment.id)
+  attachmentPreviewRequests.add(key)
+  try {
+    const blob = await downloadAiConsultationAttachment(attachment.id, {
+      silent: true,
+    })
+    const url = URL.createObjectURL(blob)
+    messagePreviewUrls.set(key, url)
+    attachmentPreviews.value = { ...attachmentPreviews.value, [key]: url }
+  } catch {
+    failedAttachmentPreviews.value = {
+      ...failedAttachmentPreviews.value,
+      [key]: true,
+    }
+  } finally {
+    attachmentPreviewRequests.delete(key)
+  }
+}
+
+function ensureMessagePreviews(list) {
+  for (const message of list || []) {
+    for (const attachment of message?.attachments || []) {
+      if (attachment.kind === 'image') {
+        loadMessageAttachmentPreview(attachment)
+      }
+    }
+  }
+}
+
+async function downloadMessageAttachment(attachment) {
+  if (!attachment?.id) return
+  try {
+    const blob = await downloadAiConsultationAttachment(attachment.id)
+    const url = URL.createObjectURL(blob)
+    const link = document.createElement('a')
+    link.href = url
+    link.download = attachment.fileName || '附件'
+    document.body.appendChild(link)
+    link.click()
+    link.remove()
+    setTimeout(() => revokePreviewUrl(url), 1000)
+  } catch {
+    // The shared request interceptor has already shown the error message.
+  }
+}
+
 function messageSenderName(message) {
   if (message.senderType === 'patient') return patientName.value
-  return message.agentName || 'AI 主智能体'
+  return agentDisplayName(message.agentName)
 }
 
 function messageAvatar(message) {
@@ -448,6 +754,9 @@ function clearSelectedSession() {
   clearReport()
   pendingClientId = ''
   pendingClientContent = ''
+  pendingAttachmentKey = ''
+  revokeMessagePreviews()
+  clearPendingAttachments()
 }
 
 async function syncConsultationQuery(id) {
@@ -476,6 +785,8 @@ async function loadConsultation(id, { prime = null } = {}) {
   messages.value = []
   pendingClientId = ''
   pendingClientContent = ''
+  pendingAttachmentKey = ''
+  revokeMessagePreviews()
   clearReport()
 
   if (prime) selected.value = pickConsultation(prime)
@@ -490,6 +801,7 @@ async function loadConsultation(id, { prime = null } = {}) {
       const history = await loadAllMessages(id)
       if (requestId !== selectionRequestId) return
       messages.value = history
+      ensureMessagePreviews(history)
       scrollToBottom()
     } catch (error) {
       if (requestId !== selectionRequestId) return
@@ -567,7 +879,11 @@ function reloadSelected() {
   loadConsultation(selected.value.id)
 }
 
-async function createNewConsultation({ initialMessage = '', sendAfterCreate = false } = {}) {
+async function createNewConsultation({
+  initialMessage = '',
+  sendAfterCreate = false,
+  attachments = [],
+} = {}) {
   if (isBusy.value || messagesLoading.value) return
   const content = String(initialMessage ?? '').trim()
   creating.value = true
@@ -583,7 +899,7 @@ async function createNewConsultation({ initialMessage = '', sendAfterCreate = fa
     await selectConsultation(created)
     if (sendAfterCreate && content) {
       draft.value = content
-      await submitMessage(content)
+      await submitMessage(content, attachments)
     }
   } catch (error) {
     createError.value = patientConsultationErrorText(error, 'create')
@@ -593,43 +909,65 @@ async function createNewConsultation({ initialMessage = '', sendAfterCreate = fa
 }
 
 async function sendCurrentMessage() {
-  if (isBusy.value || messagesLoading.value) return
+  if (isBusy.value || messagesLoading.value || hasUploadingAttachments.value) return
   const content = draft.value.trim()
-  if (!content) return
+  const attachments = pendingAttachments.value
+  if (!content && !attachments.length) return
+  if (attachments.length && !hasReadyAttachments.value) return
+  const messageContent =
+    content || attachmentFallbackContent(attachments)
 
   if (!selected.value) {
     await createNewConsultation({
-      initialMessage: content,
+      initialMessage: messageContent,
       sendAfterCreate: true,
+      attachments,
     })
     return
   }
   if (selectedStatus.value !== 'ongoing') return
 
-  await submitMessage(content)
+  await submitMessage(messageContent, attachments)
 }
 
-async function submitMessage(content) {
-  if (sending.value || !selected.value || selectedStatus.value !== 'ongoing') return
+async function submitMessage(content, attachments = []) {
+  if (
+    sending.value ||
+    !selected.value ||
+    selectedStatus.value !== 'ongoing' ||
+    hasUploadingAttachments.value
+  ) {
+    return
+  }
   const consultationId = selected.value.id
   const baseSequenceNo = Number(selected.value.lastSequenceNo ?? 0)
+  const uploadIds = attachments
+    .map((attachment) => attachment.uploadId)
+    .filter(Boolean)
+  if (attachments.length && uploadIds.length !== attachments.length) return
+  const attachmentKey = uploadIds.join(',')
   const clientMessageId =
-    pendingClientId && pendingClientContent === content
+    pendingClientId &&
+    pendingClientContent === content &&
+    pendingAttachmentKey === attachmentKey
       ? pendingClientId
       : newClientMessageId()
 
   pendingClientId = clientMessageId
   pendingClientContent = content
+  pendingAttachmentKey = attachmentKey
   sending.value = true
   sendError.value = ''
   actionError.value = ''
 
   try {
-    const response = await sendAiConsultationMessage(consultationId, {
+    const payload = {
       content,
       baseSequenceNo,
       clientMessageId,
-    })
+    }
+    if (uploadIds.length) payload.attachmentUploadIds = uploadIds
+    const response = await sendAiConsultationMessage(consultationId, payload)
 
     if (selected.value?.id !== consultationId) return
 
@@ -639,11 +977,13 @@ async function submitMessage(content) {
 
     pendingClientId = ''
     pendingClientContent = ''
+    pendingAttachmentKey = ''
+    clearPendingAttachments()
     if (draft.value.trim() === content) draft.value = ''
 
     if (response.consultation?.status === 'completed') {
       applyReport(response.report, response.reportGenerationFailed)
-      announceCompletion(response, true)
+      announceCompletion(response, { automatic: true })
     }
 
     scrollToBottom()
@@ -654,36 +994,39 @@ async function submitMessage(content) {
   }
 }
 
-function announceCompletion(response, automatic = false) {
+function announceCompletion(response, { automatic = false, early = false } = {}) {
+  const endedText = early ? '问诊已提前结束' : '问诊已结束'
   if (response.reportGenerationFailed) {
-    ElMessage.warning('问诊已结束，但报告生成失败，请重试生成报告')
+    ElMessage.warning(`${endedText}，但报告生成失败，请重试生成报告`)
   } else if (response.report) {
     ElMessage.success(
       automatic
         ? 'AI 已自动结束本次问诊，报告已生成，等待医生审核'
-        : '问诊已结束，报告已生成，等待医生审核',
+        : `${endedText}${early ? '，报告已生成并保留信息缺口' : '，报告已生成'}，等待医生审核`,
     )
   } else {
-    ElMessage.warning('问诊已结束，但后端未返回报告')
+    ElMessage.warning(`${endedText}，但后端未返回报告`)
   }
 }
 
 async function completeConsultation() {
   if (!canEndConsultation.value || !selected.value) return
   const consultationId = selected.value.id
+  const ready = completionReady.value
+  const gaps = informationGaps.value
+  const gapText = gaps.length ? `仍需补充：${gaps.join('、')}。` : ''
+  const confirmMessage = ready
+    ? '结束本问诊后将由后端生成待审核报告，且不能继续发送消息。确定结束问诊吗？'
+    : `AI 尚未确认所有必要信息已完整。${gapText}现在结束会提前生成待审核报告，报告中会保留这些信息缺口。确定结束吗？`
   confirming.value = true
   actionError.value = ''
 
   try {
-    await ElMessageBox.confirm(
-      '结束后不能继续发送消息。后端将自动生成待审核报告；报告生成失败时会明确提示。确定结束问诊吗？',
-      '结束问诊',
-      {
-        confirmButtonText: '结束并生成报告',
-        cancelButtonText: '继续问诊',
-        type: 'warning',
-      },
-    )
+    await ElMessageBox.confirm(confirmMessage, ready ? '结束问诊' : '提前结束问诊', {
+      confirmButtonText: ready ? '结束并生成报告' : '提前结束并生成报告',
+      cancelButtonText: '继续问诊',
+      type: 'warning',
+    })
   } catch {
     confirming.value = false
     return
@@ -694,12 +1037,14 @@ async function completeConsultation() {
   ending.value = true
 
   try {
-    const response = await completeAiConsultation(consultationId)
+    const response = await completeAiConsultation(consultationId, {
+      allowIncomplete: !ready,
+    })
     if (selected.value?.id !== consultationId) return
     selected.value = pickConsultation(response)
     updateListItem(selected.value)
     applyReport(response.report, response.reportGenerationFailed)
-    announceCompletion(response)
+    announceCompletion(response, { early: !ready })
   } catch (error) {
     actionError.value = patientConsultationErrorText(error, 'complete')
   } finally {
@@ -733,7 +1078,9 @@ async function retryReportGeneration() {
   ending.value = true
 
   try {
-    const response = await completeAiConsultation(consultationId)
+    const response = await completeAiConsultation(consultationId, {
+      allowIncomplete: allowIncompleteCompletion.value,
+    })
     if (selected.value?.id !== consultationId) return
     selected.value = pickConsultation(response)
     updateListItem(selected.value)
@@ -836,6 +1183,9 @@ function resetPageData() {
   confirming.value = false
   pendingClientId = ''
   pendingClientContent = ''
+  pendingAttachmentKey = ''
+  revokeMessagePreviews()
+  clearPendingAttachments()
   clearReport()
 }
 
@@ -1085,7 +1435,50 @@ onBeforeUnmount(resetPageData)
                   <span class="msg__time">{{ formatMessageTime(message.createdAt) }}</span>
                 </div>
                 <p v-if="message.content" class="msg__content">{{ message.content }}</p>
-                <p v-else class="msg__content">（无文本内容）</p>
+                <p v-else-if="!message.attachments?.length" class="msg__content">
+                  （无文本内容）
+                </p>
+                <div v-if="message.attachments?.length" class="msg__attachments">
+                  <template
+                    v-for="attachment in message.attachments"
+                    :key="attachment.id"
+                  >
+                    <div
+                      v-if="attachment.kind === 'image'"
+                      class="msg__attachment msg__attachment--image"
+                    >
+                      <el-image
+                        v-if="messageAttachmentPreview(attachment)"
+                        class="msg__image"
+                        :src="messageAttachmentPreview(attachment)"
+                        :preview-src-list="[messageAttachmentPreview(attachment)]"
+                        fit="cover"
+                        preview-teleported
+                        :alt="attachment.fileName"
+                      />
+                      <div v-else class="msg__attachment-placeholder">
+                        <el-icon><Picture /></el-icon>
+                        <span>
+                          {{
+                            messageAttachmentPreviewFailed(attachment)
+                              ? '图片加载失败'
+                              : '图片加载中…'
+                          }}
+                        </span>
+                      </div>
+                    </div>
+                    <button
+                      v-else
+                      type="button"
+                      class="msg__attachment msg__attachment--file"
+                      @click="downloadMessageAttachment(attachment)"
+                    >
+                      <el-icon><Document /></el-icon>
+                      <span class="msg__attachment-name">{{ attachment.fileName }}</span>
+                      <small>{{ formatFileSize(attachment.sizeBytes) }}</small>
+                    </button>
+                  </template>
+                </div>
               </div>
             </li>
           </ul>
@@ -1111,14 +1504,68 @@ onBeforeUnmount(resetPageData)
             </button>
           </div>
 
+          <div v-if="pendingAttachments.length" class="composer__attachments">
+            <div
+              v-for="attachment in pendingAttachments"
+              :key="attachment.localId"
+              class="composer__attachment"
+              :class="`composer__attachment--${attachment.kind}`"
+            >
+              <img
+                v-if="attachment.kind === 'image' && attachment.previewUrl"
+                :src="attachment.previewUrl"
+                class="composer__attachment-image"
+                :alt="attachment.fileName"
+              />
+              <span v-else class="composer__attachment-icon">
+                <el-icon><Picture v-if="attachment.kind === 'image'" /><Document v-else /></el-icon>
+              </span>
+              <span class="composer__attachment-text">
+                <strong>{{ attachment.fileName }}</strong>
+                <small>
+                  {{ formatFileSize(attachment.sizeBytes) }}
+                  · {{ attachment.uploading ? '上传中…' : '已上传' }}
+                </small>
+              </span>
+              <button
+                type="button"
+                class="composer__attachment-remove"
+                aria-label="移除附件"
+                :disabled="sending || attachment.uploading"
+                @click="removePendingAttachment(attachment)"
+              >
+                <el-icon><Close /></el-icon>
+              </button>
+            </div>
+          </div>
+
           <div class="composer__row">
+            <el-button
+              class="composer__attach"
+              circle
+              plain
+              aria-label="添加图片或文件"
+              :disabled="attachmentDisabled"
+              @click="openAttachmentPicker"
+            >
+              <el-icon><Paperclip /></el-icon>
+            </el-button>
+            <input
+              ref="fileInputRef"
+              class="composer__file-input"
+              type="file"
+              multiple
+              :accept="ATTACHMENT_ACCEPT"
+              :disabled="attachmentDisabled"
+              @change="handleAttachmentInputChange"
+            />
             <div class="composer__field">
               <textarea
                 v-model="draft"
                 class="composer__input"
                 rows="2"
                 :disabled="composerDisabled"
-                placeholder="请描述您的症状、持续时间和伴随情况…"
+                placeholder="请描述症状，或添加图片/文件；当前模型不读取附件正文…"
                 @keydown.enter.exact.prevent="sendCurrentMessage"
               ></textarea>
               <el-button
@@ -1152,7 +1599,7 @@ onBeforeUnmount(resetPageData)
               问诊已结束，不能继续发送消息。请查看右侧报告状态。
             </template>
             <template v-else>
-              当前仅支持文本消息，附件能力暂未接入真实接口；AI 建议仅供辅助参考。
+              支持文字、图片（10 MB 内）和文件（20 MB 内，最多 5 个）；当前文本模型不读取图片像素或文件正文，请用文字补充关键信息。
             </template>
           </p>
         </footer>
@@ -1312,6 +1759,22 @@ onBeforeUnmount(resetPageData)
             </div>
           </template>
           <p v-else class="side-note">请选择历史问诊或新建问诊。</p>
+
+          <div
+            v-if="selected && (isOngoing || (isCompleted && informationGaps.length))"
+            class="gap-panel"
+          >
+            <h3>{{ isCompleted ? '结束时信息缺口' : '结束前待补充' }}</h3>
+            <ul v-if="informationGaps.length" class="gap-list">
+              <li v-for="item in informationGaps" :key="item">{{ item }}</li>
+            </ul>
+            <p v-else-if="completionReady" class="side-note">
+              后端认为必要信息已完整，可以结束本次问诊。
+            </p>
+            <p v-else class="side-note">
+              AI 尚未确认全部必要信息。可以继续补充；提前结束会生成报告并保留信息缺口。
+            </p>
+          </div>
 
           <div class="report-panel">
             <div class="report-panel__head">
@@ -1705,6 +2168,72 @@ onBeforeUnmount(resetPageData)
   border-left: 3px solid var(--mb-accent);
 }
 
+.msg__attachments {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.msg__attachment {
+  display: flex;
+  align-items: center;
+  max-width: 280px;
+  padding: 8px;
+  color: var(--mb-text-secondary);
+  background-color: var(--mb-surface-muted);
+  border: 1px solid var(--mb-border);
+  border-radius: 8px;
+}
+
+.msg__attachment--image {
+  padding: 0;
+  overflow: hidden;
+}
+
+.msg__image {
+  display: block;
+  width: 112px;
+  height: 88px;
+  cursor: zoom-in;
+}
+
+.msg__attachment-placeholder {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  justify-content: center;
+  width: 112px;
+  height: 88px;
+  font-size: 11px;
+  color: var(--mb-text-muted);
+  background-color: var(--mb-surface-muted);
+}
+
+.msg__attachment--file {
+  gap: 7px;
+  max-width: 100%;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.msg__attachment--file:hover {
+  border-color: var(--mb-accent);
+}
+
+.msg__attachment-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.msg__attachment--file small {
+  flex: none;
+  font-size: 10px;
+  color: var(--mb-text-muted);
+}
+
 .typing-dots {
   display: inline-flex;
   gap: 3px;
@@ -1730,6 +2259,95 @@ onBeforeUnmount(resetPageData)
   flex: none;
   padding: 12px 20px 14px;
   border-top: 1px solid var(--mb-border);
+}
+
+.composer__attachments {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+.composer__attachment {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  max-width: 250px;
+  padding: 5px 7px;
+  background-color: var(--mb-surface-muted);
+  border: 1px solid var(--mb-border);
+  border-radius: 8px;
+}
+
+.composer__attachment-image,
+.composer__attachment-icon {
+  flex: none;
+  width: 34px;
+  height: 34px;
+  border-radius: 5px;
+}
+
+.composer__attachment-image {
+  object-fit: cover;
+}
+
+.composer__attachment-icon {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--mb-text-muted);
+  background-color: var(--mb-surface);
+}
+
+.composer__attachment-text {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.composer__attachment-text strong {
+  overflow: hidden;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--mb-text-secondary);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.composer__attachment-text small {
+  font-size: 10px;
+  color: var(--mb-text-muted);
+}
+
+.composer__attachment-remove {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  color: var(--mb-text-muted);
+  cursor: pointer;
+  background: transparent;
+  border: none;
+}
+
+.composer__attachment-remove:disabled {
+  cursor: not-allowed;
+  opacity: 0.4;
+}
+
+.composer__file-input {
+  display: none;
+}
+
+.composer__attach {
+  flex: none;
+  width: 36px;
+  height: 36px;
+  padding: 0;
 }
 
 .composer__chips {
@@ -2041,6 +2659,28 @@ onBeforeUnmount(resetPageData)
   font-size: 11px;
   line-height: 1.6;
   color: var(--mb-text-muted);
+}
+
+.gap-panel {
+  padding-top: 12px;
+  margin-top: 14px;
+  border-top: 1px solid var(--mb-border);
+}
+
+.gap-panel h3 {
+  margin: 0 0 6px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--mb-text-secondary);
+}
+
+.gap-list {
+  padding-left: 16px;
+  margin: 0;
+  font-size: 11px;
+  line-height: 1.7;
+  color: var(--mb-text-secondary);
+  list-style: disc;
 }
 
 .report-panel {

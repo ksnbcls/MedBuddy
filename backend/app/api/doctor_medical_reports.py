@@ -7,12 +7,18 @@ from contextlib import contextmanager
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi.responses import FileResponse
 from sqlalchemy.exc import SQLAlchemyError
 
 from app.api.dependencies import (
+    get_ai_attachment_service,
     get_current_account,
     get_current_doctor_id,
     get_doctor_report_review_service,
+)
+from app.services.ai_attachment_service import (
+    AIAttachmentService,
+    AttachmentError,
 )
 from app.schemas.doctor_report import (
     ApproveMedicalReportRequest,
@@ -52,6 +58,11 @@ def _translate_doctor_report_errors() -> Iterator[None]:
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail="AI medical report review is temporarily unavailable",
+        ) from None
+    except AttachmentError as exc:
+        raise HTTPException(
+            status_code=exc.status_code,
+            detail=str(exc),
         ) from None
     except SQLAlchemyError:
         raise HTTPException(
@@ -97,6 +108,37 @@ def get_doctor_report(
 ) -> DoctorReportDetail:
     with _translate_doctor_report_errors():
         return service.get_detail(doctor_id, report_id)
+
+
+@router.get(
+    "/{report_id}/attachments/{attachment_id}",
+    summary="Download an attachment visible in one authorized report detail",
+)
+def get_doctor_report_attachment(
+    report_id: int,
+    attachment_id: int,
+    doctor_id: Annotated[int, Depends(get_current_doctor_id)],
+    service: Annotated[
+        DoctorReportReviewService,
+        Depends(get_doctor_report_review_service),
+    ],
+    attachment_service: Annotated[
+        AIAttachmentService,
+        Depends(get_ai_attachment_service),
+    ],
+) -> FileResponse:
+    with _translate_doctor_report_errors():
+        detail = service.get_detail(doctor_id, report_id)
+        attachment = attachment_service.get_consultation_attachment(
+            detail.consultation.id,
+            attachment_id,
+        )
+    return FileResponse(
+        attachment.path,
+        media_type=attachment.mime_type,
+        filename=attachment.file_name,
+        headers={"X-Content-Type-Options": "nosniff"},
+    )
 
 
 @router.post(

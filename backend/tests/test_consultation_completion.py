@@ -183,10 +183,20 @@ def _send(
     )
 
 
-def _complete(client, headers, consultation_id: int):
+def _complete(
+    client,
+    headers,
+    consultation_id: int,
+    *,
+    allow_incomplete: bool | None = None,
+):
+    kwargs = {}
+    if allow_incomplete is not None:
+        kwargs["json"] = {"allowIncomplete": allow_incomplete}
     return client.post(
         f"/api/ai-consultations/{consultation_id}/complete",
         headers=headers,
+        **kwargs,
     )
 
 
@@ -511,6 +521,60 @@ def test_complete_ongoing_consultation_and_generate_report(
     assert body["reportGenerationFailed"] is False
     assert _message_count(task5_session_factory, consultation_id) == 2
     assert _report_count(task5_session_factory, consultation_id) == 1
+
+
+def test_patient_can_end_early_and_report_keeps_information_gaps(
+    task5_client,
+    task5_session,
+    task5_session_factory,
+    task5_token_service,
+) -> None:
+    account = seed_account(
+        task5_session,
+        username="task3-complete-early",
+        role_code="patient",
+        with_patient=True,
+    )
+    headers = _auth(_token(task5_token_service, account))
+    consultation_id = _insert_consultation(
+        task5_session,
+        account.patient_id,
+        should_end=False,
+        information_gaps=["相关检查结果"],
+    )
+    _set_report_generator(_successful_generator())
+
+    response = _complete(
+        task5_client,
+        headers,
+        consultation_id,
+        allow_incomplete=True,
+    )
+
+    assert response.status_code == 200
+    body = response.json()
+    assert body["status"] == "completed"
+    assert body["shouldSuggestEnd"] is False
+    assert body["informationGaps"] == ["相关检查结果"]
+    assert body["report"] is not None
+    assert body["report"]["reviewStatus"] == "pending_review"
+    assert body["reportGenerationFailed"] is False
+    assert _report_count(task5_session_factory, consultation_id) == 1
+
+    with task5_session_factory() as session:
+        raw_content = session.execute(
+            text(
+                "SELECT report_content FROM medical_report "
+                "WHERE ai_consultation_id = :consultation_id"
+            ),
+            {"consultation_id": consultation_id},
+        ).scalar_one()
+    content = (
+        json.loads(raw_content)
+        if isinstance(raw_content, (str, bytes, bytearray))
+        else raw_content
+    )
+    assert "相关检查结果" in content["informationGaps"]
 
 
 @pytest.mark.parametrize(

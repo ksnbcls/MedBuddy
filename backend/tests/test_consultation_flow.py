@@ -28,7 +28,7 @@ from app.schemas.enums import (
     RiskLevel,
 )
 
-_INITIAL_PATIENT_MESSAGE = "最近两周反复胸闷，活动后更明显。"
+_INITIAL_PATIENT_MESSAGE = "最近两周反复胸口闷，感觉憋气，活动后更明显。"
 _INITIAL_FACTS = {
     "symptoms": [
         {

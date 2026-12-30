@@ -20,14 +20,43 @@ export function getAiConsultation(consultationId) {
 
 export function sendAiConsultationMessage(
   consultationId,
-  { content, baseSequenceNo, clientMessageId },
+  { content, baseSequenceNo, clientMessageId, attachmentUploadIds = [] },
 ) {
+  const payload = {
+    content: typeof content === 'string' ? content.trim() : '',
+    baseSequenceNo,
+    clientMessageId,
+  }
+  if (Array.isArray(attachmentUploadIds) && attachmentUploadIds.length) {
+    payload.attachmentUploadIds = attachmentUploadIds
+  }
   return request.post(
     `/ai-consultations/${encodeURIComponent(consultationId)}/messages`,
+    payload,
+    { timeout: 120000 },
+  )
+}
+
+export function uploadAiConsultationAttachment(file, { timeout = 60000 } = {}) {
+  return request.post('/ai-consultations/attachments', file, {
+    params: { fileName: file?.name || 'attachment' },
+    headers: {
+      'Content-Type': file?.type || 'application/octet-stream',
+    },
+    timeout,
+  })
+}
+
+export function downloadAiConsultationAttachment(
+  attachmentId,
+  { silent = false } = {},
+) {
+  return request.get(
+    `/ai-consultations/attachments/${encodeURIComponent(attachmentId)}`,
     {
-      content: typeof content === 'string' ? content.trim() : '',
-      baseSequenceNo,
-      clientMessageId,
+      responseType: 'blob',
+      timeout: 60000,
+      skipErrorMessage: silent,
     },
   )
 }
@@ -44,8 +73,14 @@ export function listAiConsultationMessages(
   )
 }
 
-export function completeAiConsultation(consultationId) {
-  return request.post(`/ai-consultations/${encodeURIComponent(consultationId)}/complete`)
+export function completeAiConsultation(
+  consultationId,
+  { allowIncomplete = false } = {},
+) {
+  return request.post(
+    `/ai-consultations/${encodeURIComponent(consultationId)}/complete`,
+    allowIncomplete ? { allowIncomplete: true } : {},
+  )
 }
 
 export function cancelAiConsultation(consultationId) {

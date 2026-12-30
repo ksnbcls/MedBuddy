@@ -6,23 +6,31 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
+from fastapi.responses import FileResponse
 from sqlalchemy.exc import SQLAlchemyError
 
 from app.api.dependencies import (
+    get_ai_attachment_service,
     get_ai_consultation_service,
     get_current_patient_id,
 )
 from app.schemas.ai_consultation import (
+    AIConsultationAttachmentUploadResponse,
     AIConsultationListResponse,
     AIConsultationMessagePage,
     AIConsultationRead,
+    CompleteAIConsultationRequest,
     CompleteAIConsultationResponse,
     ConsultationCreateRequest,
     SendAIConsultationMessageRequest,
     SendAIConsultationMessageResponse,
 )
 from app.schemas.enums import ConsultationStatus
+from app.services.ai_attachment_service import (
+    AIAttachmentService,
+    AttachmentError,
+)
 from app.services.ai_consultation_service import AIConsultationService
 from app.services.consultation_errors import (
     ConsultationConflictError,
@@ -78,11 +86,81 @@ def _translate_service_errors() -> Iterator[None]:
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail="AI service is temporarily unavailable",
         ) from None
+    except AttachmentError as exc:
+        raise HTTPException(
+            status_code=exc.status_code,
+            detail=str(exc),
+        ) from None
     except SQLAlchemyError:
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail="AI consultation persistence is unavailable",
         ) from None
+
+
+@router.post(
+    "/attachments",
+    response_model=AIConsultationAttachmentUploadResponse,
+    status_code=status.HTTP_201_CREATED,
+    summary="Stage one image or file upload for a patient consultation message",
+)
+async def upload_consultation_attachment(
+    request: Request,
+    patient_id: Annotated[int, Depends(get_current_patient_id)],
+    service: Annotated[
+        AIAttachmentService,
+        Depends(get_ai_attachment_service),
+    ],
+    file_name: Annotated[
+        str,
+        Query(alias="fileName", min_length=1, max_length=255),
+    ],
+) -> AIConsultationAttachmentUploadResponse:
+    content_length = request.headers.get("content-length")
+    if content_length:
+        try:
+            if int(content_length) > service.max_upload_bytes:
+                raise HTTPException(
+                    status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+                    detail="attachment file is too large",
+                )
+        except ValueError:
+            pass
+    data = await request.body()
+    if len(data) > service.max_upload_bytes:
+        raise HTTPException(
+            status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+            detail="attachment file is too large",
+        )
+    with _translate_service_errors():
+        return service.store_pending(
+            patient_id,
+            file_name=file_name,
+            content_type=request.headers.get("content-type"),
+            data=data,
+        )
+
+
+@router.get(
+    "/attachments/{attachment_id}",
+    summary="Download one image or file owned by the current patient",
+)
+def download_consultation_attachment(
+    attachment_id: int,
+    patient_id: Annotated[int, Depends(get_current_patient_id)],
+    service: Annotated[
+        AIAttachmentService,
+        Depends(get_ai_attachment_service),
+    ],
+) -> FileResponse:
+    with _translate_service_errors():
+        attachment = service.get_patient_attachment(patient_id, attachment_id)
+    return FileResponse(
+        attachment.path,
+        media_type=attachment.mime_type,
+        filename=attachment.file_name,
+        headers={"X-Content-Type-Options": "nosniff"},
+    )
 
 
 @router.post(
@@ -133,7 +211,7 @@ def send_consultation_message(
 @router.post(
     "/{consultation_id}/complete",
     response_model=CompleteAIConsultationResponse,
-    summary="End an ongoing consultation when it is ready",
+    summary="End an ongoing consultation, optionally with remaining information gaps",
 )
 def complete_consultation(
     consultation_id: int,
@@ -142,9 +220,16 @@ def complete_consultation(
         AIConsultationService,
         Depends(get_ai_consultation_service),
     ],
+    payload: CompleteAIConsultationRequest | None = None,
 ) -> CompleteAIConsultationResponse:
     with _translate_service_errors():
-        return service.complete(patient_id, consultation_id)
+        return service.complete(
+            patient_id,
+            consultation_id,
+            allow_incomplete=(
+                payload.allow_incomplete if payload is not None else False
+            ),
+        )
 
 
 @router.post(

@@ -1,0 +1,92 @@
+{
+  "id": "respiratory",
+  "name": "呼吸内科问诊",
+  "description": "呼吸内科专科 Agent 使用的咳嗽、咳痰、发热、气促、喘息等呼吸道问题动态问诊规则。",
+  "keywords": [
+    "咳嗽",
+    "咳痰",
+    "痰多",
+    "咯痰",
+    "发热",
+    "发烧",
+    "低热",
+    "高热",
+    "呼吸困难",
+    "气促",
+    "喘息",
+    "哮喘",
+    "鼻塞",
+    "流涕",
+    "咽痛",
+    "嗓子痛",
+    "肺炎",
+    "支气管炎",
+    "肺部感染",
+    "肺结节",
+    "肺功能"
+  ],
+  "topics": [
+    {
+      "key": "onset_course",
+      "label": "起病时间与病程",
+      "guidance": "确认咳嗽、发热或气促何时开始、持续多久，以及是突然出现还是逐渐加重。",
+      "required": true,
+      "completion": {
+        "symptom_fields": ["duration"]
+      }
+    },
+    {
+      "key": "cough_sputum",
+      "label": "咳嗽与咳痰",
+      "guidance": "确认咳嗽的性质、频率、是否咳痰、痰的颜色和量。",
+      "required": true,
+      "completion": {
+        "note_tags": ["咳嗽咳痰"]
+      }
+    },
+    {
+      "key": "fever",
+      "label": "发热情况",
+      "guidance": "确认是否发热、最高体温、发热持续时间和退热情况；明确否认也要记录。",
+      "required": true,
+      "completion": {
+        "note_tags": ["发热"]
+      }
+    },
+    {
+      "key": "dyspnea",
+      "label": "呼吸困难与气促",
+      "guidance": "确认是否有呼吸困难、活动后气促、喘息或夜间憋醒；明确否认也要记录。",
+      "required": true,
+      "completion": {
+        "note_tags": ["呼吸困难"]
+      }
+    },
+    {
+      "key": "associated_symptoms",
+      "label": "伴随症状",
+      "guidance": "确认是否伴随咽痛、鼻塞、流涕、胸痛、乏力或意识改变；明确否认也要记录。",
+      "required": true,
+      "completion": {
+        "note_tags": ["伴随症状"]
+      }
+    },
+    {
+      "key": "history_allergies",
+      "label": "既往史与过敏史",
+      "guidance": "确认哮喘、慢性肺病、近期感染、吸烟史、手术史及药物过敏史；明确否认也要记录。",
+      "required": true,
+      "completion": {
+        "reported_list_fields": ["medical_history"],
+        "note_tags": ["过敏史"]
+      }
+    }
+  ],
+  "red_flag_hints": [
+    "静息时或轻微活动即明显呼吸困难",
+    "口唇发紫、意识改变或无法完整说话",
+    "咯血、突发胸痛或一侧呼吸音明显异常",
+    "持续高热伴意识异常或明显脱水",
+    "喘息突然加重且不能缓解"
+  ]
+}

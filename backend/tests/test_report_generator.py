@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import json
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 
 import pytest
 from pydantic import ValidationError
@@ -27,6 +27,13 @@ from app.schemas.enums import (
     MessageContentType,
     MessageSenderType,
     RiskLevel,
+)
+from app.schemas.patient_clinical_context import (
+    PatientCaseContext,
+    PatientCaseMedicationContext,
+    PatientClinicalContext,
+    PatientDemographicsContext,
+    PatientHealthProfileContext,
 )
 from app.schemas.report import (
     DEFAULT_REPORT_DISCLAIMER,
@@ -136,6 +143,7 @@ def _context(
     *,
     risk_advice: str | None = None,
     messages: list[RuntimeConsultationMessage] | None = None,
+    patient_context: PatientClinicalContext | None = None,
 ) -> RunContext:
     return RunContext(
         consultation_id=_CONSULTATION_ID,
@@ -143,6 +151,7 @@ def _context(
         state=state if state is not None else ConsultationState(),
         messages=messages or [],
         risk_advice=risk_advice,
+        patient_context=patient_context,
     )
 
 
@@ -199,6 +208,11 @@ def _snapshot(context: RunContext) -> dict[str, object]:
             for message in context.messages
         ],
         "risk_advice": context.risk_advice,
+        "patient_context": (
+            context.patient_context.model_dump(mode="json")
+            if context.patient_context is not None
+            else None
+        ),
     }
 
 
@@ -274,6 +288,86 @@ def test_generates_structured_report_from_state_and_narrative() -> None:
     _valid_context_not_mutated(context, before)
     assert "【频率】每天3次" in (
         context.state.patient_reported.symptoms[0].notes or ""
+    )
+
+
+def test_backend_clinical_background_stays_separate_from_current_facts() -> None:
+    patient_context = PatientClinicalContext(
+        demographics=PatientDemographicsContext(
+            age_years=42,
+            gender="男",
+            blood_type="A",
+        ),
+        health_profile=PatientHealthProfileContext(
+            allergies=["青霉素过敏"],
+            chronic_diseases=["高血压"],
+            medical_history=["2018年确诊高血压"],
+            surgeries=["2023年阑尾切除术"],
+        ),
+        recent_cases=[
+            PatientCaseContext(
+                visit_date=date(2026, 1, 1),
+                visit_type="复诊",
+                status="随访中",
+                chief_complaint="偶有头晕",
+                symptoms=["头晕"],
+                diagnosis="高血压 2 级",
+                treatment="调整降压方案",
+                medications=[
+                    PatientCaseMedicationContext(
+                        name="硝苯地平控释片",
+                        dosage="30 mg",
+                        frequency="每日一次",
+                    )
+                ],
+                follow_ups=[
+                    {
+                        "date": "2026-12-20",
+                        "note": "复诊评估血压",
+                    }
+                ],
+                notes="继续监测血压",
+            )
+        ],
+    )
+    context = _context(
+        _state(),
+        messages=[
+            _message(MessageSenderType.patient, _PATIENT_MESSAGE),
+        ],
+        patient_context=patient_context,
+    )
+    fake = FakeLLM([_response(_narrative_payload())])
+
+    report = ReportGenerator(fake).generate(context)
+
+    assert [section.key for section in report.sections] == [
+        "chief_complaint",
+        "present_illness",
+        "symptoms",
+        "medical_history",
+        "medications",
+        "allergies",
+        "patient_background",
+        "risk",
+        "information_gaps",
+        "ai_analysis",
+    ]
+    background = _section(report, "patient_background")
+    assert "非本次问诊采集" in background.title
+    background_text = _section_text(report, "patient_background")
+    assert "青霉素过敏" in background_text
+    assert "高血压 2 级" in background_text
+    assert "硝苯地平控释片" in background_text
+    assert "历史病例 1" in background_text
+    assert "青霉素过敏" not in _facts_text(report)
+
+    payload = _request_payload(fake)
+    assert payload["patientContext"]["healthProfile"]["allergies"] == [
+        "青霉素过敏"
+    ]
+    assert payload["patientContext"]["recentCases"][0]["diagnosis"] == (
+        "高血压 2 级"
     )
 
 

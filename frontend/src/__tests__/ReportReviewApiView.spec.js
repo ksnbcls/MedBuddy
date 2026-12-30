@@ -18,6 +18,7 @@ import { clearStoredSession, writeStoredSession } from '@/utils/auth'
 vi.mock('@/api/doctorReports', () => ({
   getPendingDoctorReports: vi.fn(),
   getDoctorReportDetail: vi.fn(),
+  downloadDoctorReportAttachment: vi.fn(),
   approveDoctorReport: vi.fn(),
   returnDoctorReport: vi.fn(),
 }))

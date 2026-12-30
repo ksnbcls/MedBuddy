@@ -12,12 +12,16 @@ from sqlalchemy import text
 from sqlalchemy.orm import Session
 
 from app.ai.context import RunContext
-from app.schemas.ai_consultation import ConsultationMessage
+from app.schemas.ai_consultation import ConsultationMessage, MessageAttachment
 from app.schemas.consultation_state import ConsultationState
 from app.schemas.enums import MessageContentType, MessageSenderType
+from app.services.ai_attachment_service import AIAttachmentService
 from app.services.consultation_errors import (
     ConsultationNotFoundError,
     ConsultationStateError,
+)
+from app.services.patient_clinical_context_service import (
+    PatientClinicalContextService,
 )
 
 _STATE_REQUIRED_KEYS = frozenset(
@@ -134,8 +138,21 @@ def load_restored_context(
         ),
         {"consultation_id": consultation_id},
     ).mappings().all()
-    messages = [message_from_row(row) for row in message_rows]
+    attachments_by_message = AIAttachmentService.load_message_attachments(
+        session,
+        [row["id"] for row in message_rows],
+    )
+    messages = [
+        message_from_row(
+            row,
+            attachments=attachments_by_message.get(row["id"], []),
+        )
+        for row in message_rows
+    ]
     last_sequence_no = messages[-1].sequence_no if messages else 0
+    patient_context = PatientClinicalContextService(session).load(
+        header["patient_id"]
+    )
     context = RunContext(
         run_id=run_id or uuid4(),
         consultation_id=consultation_id,
@@ -143,6 +160,7 @@ def load_restored_context(
         state=state,
         messages=messages,
         risk_advice=header["risk_advice"],
+        patient_context=patient_context,
     )
     return RestoredConsultationContext(
         context=context,
@@ -166,7 +184,11 @@ def restore_report_context(
     ).context
 
 
-def message_from_row(row: Mapping[str, Any]) -> ConsultationMessage:
+def message_from_row(
+    row: Mapping[str, Any],
+    *,
+    attachments: list[MessageAttachment] | None = None,
+) -> ConsultationMessage:
     sender_type = _SENDER_TYPES.get(row["sender_type"])
     content_type = _CONTENT_TYPES.get(row["content_type"])
     if sender_type is None or content_type is None:
@@ -179,6 +201,7 @@ def message_from_row(row: Mapping[str, Any]) -> ConsultationMessage:
         agent_name=row["agent_name"],
         content_type=content_type,
         content=row["content"],
+        attachments=list(attachments or []),
         created_at=_ensure_datetime(row["created_at"]),
     )
 

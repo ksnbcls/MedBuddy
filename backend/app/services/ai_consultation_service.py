@@ -39,12 +39,16 @@ from app.schemas.enums import (
     MessageSenderType,
     RiskLevel,
 )
+from app.services.ai_attachment_service import (
+    AIAttachmentService,
+    AttachmentError,
+)
 from app.services.ai_consultation_context import (
     load_restored_context,
     message_from_row,
+    parse_consultation_state,
     restore_report_context,
     serialize_consultation_state,
-    try_parse_risk_level,
 )
 from app.services.consultation_errors import (
     ConsultationConflictError,
@@ -155,10 +159,12 @@ class AIConsultationService:
         session: Session,
         flow_service: ConsultationFlow,
         medical_report_service: MedicalReportService | None = None,
+        attachment_service: AIAttachmentService | None = None,
     ) -> None:
         self._session = session
         self._flow = flow_service
         self._medical_report_service = medical_report_service
+        self._attachment_service = attachment_service or AIAttachmentService(session)
 
     def create(
         self,
@@ -261,8 +267,16 @@ class AIConsultationService:
         self,
         patient_id: int,
         consultation_id: int,
+        *,
+        allow_incomplete: bool = False,
     ) -> CompleteAIConsultationResponse:
-        """Complete an ongoing consultation and attempt automatic report generation."""
+        """Complete an ongoing consultation and attempt automatic report generation.
+
+        ``allow_incomplete`` is an explicit patient choice for ending a
+        consultation before every required topic has been collected. The report
+        keeps the remaining information gaps instead of pretending they were
+        answered.
+        """
 
         try:
             locked = self._session.execute(
@@ -292,7 +306,10 @@ class AIConsultationService:
                     patient_id=patient_id,
                 )
                 try:
-                    validate_report_context(context)
+                    validate_report_context(
+                        context,
+                        allow_incomplete=allow_incomplete,
+                    )
                 except MedicalReportConflictError as exc:
                     raise ConsultationIncompleteError(
                         "consultation still requires more information"
@@ -335,7 +352,11 @@ class AIConsultationService:
                 "consultation persistence is unavailable"
             ) from exc
 
-        return self._completion_response(patient_id, consultation_id)
+        return self._completion_response(
+            patient_id,
+            consultation_id,
+            allow_incomplete=allow_incomplete,
+        )
 
     def cancel(
         self,
@@ -426,7 +447,17 @@ class AIConsultationService:
         ).mappings().all()
         has_more = len(rows) > limit
         visible_rows = rows[:limit]
-        items = [message_from_row(row) for row in visible_rows]
+        attachments_by_message = AIAttachmentService.load_message_attachments(
+            self._session,
+            [row["id"] for row in visible_rows],
+        )
+        items = [
+            message_from_row(
+                row,
+                attachments=attachments_by_message.get(row["id"], []),
+            )
+            for row in visible_rows
+        ]
         next_after = items[-1].sequence_no if has_more else None
         return AIConsultationMessagePage(
             items=items,
@@ -466,12 +497,22 @@ class AIConsultationService:
         )
         if restored.last_sequence_no != request.base_sequence_no:
             raise ConsultationConflictError("consultation base sequence is stale")
+        prepared_attachments = self._attachment_service.prepare(
+            patient_id,
+            request.attachment_upload_ids,
+        )
+        patient_content_type = AIAttachmentService.message_content_type(
+            prepared_attachments
+        )
         original_message_count = len(restored.context.messages)
 
         # No database transaction or row lock may be held while the three
         # model-backed agents run.
         self._session.rollback()
-        patient_message = PatientMessageCreateRequest(content=request.content)
+        patient_message = PatientMessageCreateRequest(
+            content=request.content,
+            content_type=patient_content_type,
+        )
         try:
             result = self._flow.handle_patient_message(
                 restored.context,
@@ -507,6 +548,7 @@ class AIConsultationService:
             result,
             patient_new,
             reply_new,
+            patient_content_type,
         )
         state = restored.context.state
         if state.should_suggest_end != result.should_suggest_end:
@@ -522,6 +564,7 @@ class AIConsultationService:
         state_json = serialize_consultation_state(state)
         risk_advice = restored.context.risk_advice
         chief_complaint = state.patient_reported.chief_complaint
+        finalized_paths: tuple[Any, ...] = ()
 
         try:
             locked = self._session.execute(
@@ -577,7 +620,7 @@ class AIConsultationService:
                     "turn message sequence is not contiguous"
                 )
 
-            self._session.execute(
+            patient_insert = self._session.execute(
                 text(
                     "INSERT INTO ai_consultation_message "
                     "(consultation_id, sender_type, agent_name, content_type, "
@@ -599,6 +642,12 @@ class AIConsultationService:
                     "client_message_id": client_message_id,
                 },
             )
+            if prepared_attachments:
+                finalized = self._attachment_service.finalize(
+                    int(patient_insert.lastrowid),
+                    prepared_attachments,
+                )
+                finalized_paths = finalized.final_paths
             self._session.execute(
                 text(
                     "INSERT INTO ai_consultation_message "
@@ -661,8 +710,10 @@ class AIConsultationService:
                     },
                 )
             self._session.commit()
+            self._attachment_service.cleanup_pending(prepared_attachments)
         except IntegrityError:
             self._session.rollback()
+            self._attachment_service.cleanup_finalized(finalized_paths)
             existing = self._find_turn(consultation_id, client_message_id)
             if existing is not None:
                 if existing.patient["content"] == request.content:
@@ -679,11 +730,17 @@ class AIConsultationService:
             ) from None
         except SQLAlchemyError as exc:
             self._session.rollback()
+            self._attachment_service.cleanup_finalized(finalized_paths)
             raise ConsultationUnavailableError(
                 "consultation persistence is unavailable"
             ) from exc
+        except AttachmentError:
+            self._session.rollback()
+            self._attachment_service.cleanup_finalized(finalized_paths)
+            raise
         except (ConsultationNotFoundError, ConsultationConflictError):
             self._session.rollback()
+            self._attachment_service.cleanup_finalized(finalized_paths)
             raise
 
         patient_row = self._message_by_sequence(
@@ -826,8 +883,18 @@ class AIConsultationService:
         consultation_id: int,
         turn: _PersistedTurn,
     ) -> SendAIConsultationMessageResponse:
-        patient_message = message_from_row(turn.patient)
-        reply_message = message_from_row(turn.reply)
+        attachments_by_message = AIAttachmentService.load_message_attachments(
+            self._session,
+            [turn.patient["id"], turn.reply["id"]],
+        )
+        patient_message = message_from_row(
+            turn.patient,
+            attachments=attachments_by_message.get(turn.patient["id"], []),
+        )
+        reply_message = message_from_row(
+            turn.reply,
+            attachments=attachments_by_message.get(turn.reply["id"], []),
+        )
         consultation = self.get_detail(patient_id, consultation_id)
         report, report_generation_failed = self._report_after_completion(
             patient_id,
@@ -846,12 +913,15 @@ class AIConsultationService:
         self,
         patient_id: int,
         consultation_id: int,
+        *,
+        allow_incomplete: bool = False,
     ) -> CompleteAIConsultationResponse:
         consultation = self.get_detail(patient_id, consultation_id)
         report, report_generation_failed = self._report_after_completion(
             patient_id,
             consultation_id,
             consultation.status,
+            allow_incomplete=allow_incomplete,
         )
         return CompleteAIConsultationResponse(
             **consultation.model_dump(),
@@ -864,6 +934,8 @@ class AIConsultationService:
         patient_id: int,
         consultation_id: int,
         status: ConsultationStatus,
+        *,
+        allow_incomplete: bool = False,
     ) -> tuple[MedicalReportDetail | None, bool]:
         if (
             status != ConsultationStatus.completed
@@ -875,6 +947,7 @@ class AIConsultationService:
             report = self._medical_report_service.generate_report(
                 patient_id,
                 consultation_id,
+                allow_incomplete=allow_incomplete,
             )
             return report, False
         except Exception:
@@ -891,6 +964,7 @@ class AIConsultationService:
         result: ConsultationTurnResult,
         patient_message: ConsultationMessage,
         reply_message: ConsultationMessage,
+        expected_patient_content_type: MessageContentType,
     ) -> None:
         if patient_message.sender_type != MessageSenderType.patient:
             raise ConsultationStateError("turn did not begin with a patient message")
@@ -902,7 +976,7 @@ class AIConsultationService:
             raise ConsultationStateError("public reply does not match the flow result")
         if (
             patient_message.sequence_no != reply_message.sequence_no - 1
-            or patient_message.content_type != MessageContentType.text
+            or patient_message.content_type != expected_patient_content_type
             or reply_message.content_type != MessageContentType.text
         ):
             raise ConsultationStateError("turn message metadata is invalid")
@@ -919,9 +993,14 @@ def _consultation_read(row: Mapping[str, Any]) -> AIConsultationRead:
     if status is None:
         raise ConsultationStateError("consultation status is invalid")
     last_sequence_no = int(row["last_sequence_no"])
+    state = None
+    try:
+        state = parse_consultation_state(row["state_json"])
+    except ConsultationStateError:
+        state = None
     risk_level: RiskLevel | None = None
-    if last_sequence_no > 0:
-        risk_level = try_parse_risk_level(row["state_json"])
+    if last_sequence_no > 0 and state is not None:
+        risk_level = state.risk_level
     return AIConsultationRead(
         id=row["id"],
         consultation_no=row["consultation_no"],
@@ -930,6 +1009,8 @@ def _consultation_read(row: Mapping[str, Any]) -> AIConsultationRead:
         status=status,
         risk_level=risk_level,
         last_sequence_no=last_sequence_no,
+        should_suggest_end=state.should_suggest_end if state is not None else False,
+        information_gaps=list(state.information_gaps) if state is not None else [],
         started_at=row["started_at"],
         ended_at=row["ended_at"],
         created_at=row["created_at"],

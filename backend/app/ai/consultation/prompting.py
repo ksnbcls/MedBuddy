@@ -64,6 +64,14 @@ def public_message_history(context: RunContext) -> list[dict[str, Any]]:
     ]
 
 
+def serialize_patient_context(context: RunContext) -> dict[str, Any] | None:
+    """Serialize read-only backend clinical background for model prompts."""
+
+    if context.patient_context is None:
+        return None
+    return context.patient_context.model_dump(by_alias=True, mode="json")
+
+
 def build_llm_request(
     system_prompt: str,
     output_model: type[BaseModel],

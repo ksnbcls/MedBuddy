@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import request from '@/api/request'
 import {
   approveDoctorReport,
+  downloadDoctorReportAttachment,
   getDoctorReportDetail,
   getPendingDoctorReports,
   returnDoctorReport,
@@ -33,6 +34,30 @@ describe('医生报告审核 API 模块', () => {
     getDoctorReportDetail(101)
 
     expect(request.get).toHaveBeenCalledWith('/doctor/medical-reports/101')
+  })
+
+  it('报告附件从医生审核报告路由下载，图片预览请求静默失败', () => {
+    downloadDoctorReportAttachment(101, 11)
+
+    expect(request.get).toHaveBeenCalledWith(
+      '/doctor/medical-reports/101/attachments/11',
+      {
+        responseType: 'blob',
+        timeout: 60000,
+        skipErrorMessage: false,
+      },
+    )
+
+    request.get.mockClear()
+    downloadDoctorReportAttachment(101, 11, { silent: true })
+    expect(request.get).toHaveBeenCalledWith(
+      '/doctor/medical-reports/101/attachments/11',
+      {
+        responseType: 'blob',
+        timeout: 60000,
+        skipErrorMessage: true,
+      },
+    )
   })
 
   it('审核通过可选意见，空意见提交空对象且不携带医生 ID', () => {

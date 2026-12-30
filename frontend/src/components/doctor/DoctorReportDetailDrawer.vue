@@ -1,8 +1,10 @@
 <script setup>
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
+import { Document, Picture } from '@element-plus/icons-vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import {
   approveDoctorReport,
+  downloadDoctorReportAttachment,
   getDoctorReportDetail,
   returnDoctorReport,
 } from '@/api/doctorReports'
@@ -43,6 +45,10 @@ const actionError = ref('')
 const reviewComment = ref('')
 const submitting = ref(false)
 const pendingAction = ref('')
+const attachmentPreviews = ref({})
+const failedAttachmentPreviews = ref({})
+const attachmentPreviewRequests = new Set()
+const messagePreviewUrls = new Map()
 let detailRequestId = 0
 
 const canReview = computed(() =>
@@ -55,6 +61,22 @@ const visibleMessages = computed(() => {
   return messages.filter((message) => VISIBLE_MESSAGE_SENDERS.has(message?.senderType))
 })
 
+function revokePreviewUrl(url) {
+  if (url && typeof URL.revokeObjectURL === 'function') {
+    URL.revokeObjectURL(url)
+  }
+}
+
+function revokeMessagePreviews() {
+  for (const url of messagePreviewUrls.values()) {
+    revokePreviewUrl(url)
+  }
+  messagePreviewUrls.clear()
+  attachmentPreviews.value = {}
+  failedAttachmentPreviews.value = {}
+  attachmentPreviewRequests.clear()
+}
+
 function clearDetail() {
   detailRequestId += 1
   report.value = null
@@ -64,6 +86,15 @@ function clearDetail() {
   reviewComment.value = ''
   submitting.value = false
   pendingAction.value = ''
+  revokeMessagePreviews()
+}
+
+function formatFileSize(sizeBytes) {
+  const size = Number(sizeBytes)
+  if (!Number.isFinite(size) || size <= 0) return '0 KB'
+  if (size < 1024) return `${size} B`
+  if (size < 1024 * 1024) return `${(size / 1024).toFixed(1)} KB`
+  return `${(size / (1024 * 1024)).toFixed(1)} MB`
 }
 
 function handleDrawerClose() {
@@ -84,7 +115,9 @@ async function loadDetail() {
   try {
     const data = await getDoctorReportDetail(props.reportId)
     if (requestId !== detailRequestId) return
+    revokeMessagePreviews()
     report.value = data
+    ensureMessagePreviews(data.messages)
   } catch (error) {
     if (requestId !== detailRequestId) return
     report.value = null
@@ -109,6 +142,76 @@ watch(
 )
 
 onBeforeUnmount(clearDetail)
+
+function messageAttachmentPreview(attachment) {
+  return attachmentPreviews.value[String(attachment?.id)] || ''
+}
+
+function messageAttachmentPreviewFailed(attachment) {
+  return Boolean(failedAttachmentPreviews.value[String(attachment?.id)])
+}
+
+async function loadMessageAttachmentPreview(attachment) {
+  if (
+    !attachment?.id ||
+    attachment.kind !== 'image' ||
+    attachmentPreviews.value[String(attachment.id)] ||
+    attachmentPreviewRequests.has(String(attachment.id)) ||
+    typeof URL.createObjectURL !== 'function' ||
+    !report.value?.id
+  ) {
+    return
+  }
+  const key = String(attachment.id)
+  attachmentPreviewRequests.add(key)
+  try {
+    const blob = await downloadDoctorReportAttachment(
+      report.value.id,
+      attachment.id,
+      { silent: true },
+    )
+    const url = URL.createObjectURL(blob)
+    messagePreviewUrls.set(key, url)
+    attachmentPreviews.value = { ...attachmentPreviews.value, [key]: url }
+  } catch {
+    failedAttachmentPreviews.value = {
+      ...failedAttachmentPreviews.value,
+      [key]: true,
+    }
+  } finally {
+    attachmentPreviewRequests.delete(key)
+  }
+}
+
+function ensureMessagePreviews(list) {
+  for (const message of list || []) {
+    for (const attachment of message?.attachments || []) {
+      if (attachment.kind === 'image') {
+        loadMessageAttachmentPreview(attachment)
+      }
+    }
+  }
+}
+
+async function downloadMessageAttachment(attachment) {
+  if (!attachment?.id || !report.value?.id) return
+  try {
+    const blob = await downloadDoctorReportAttachment(
+      report.value.id,
+      attachment.id,
+    )
+    const url = URL.createObjectURL(blob)
+    const link = document.createElement('a')
+    link.href = url
+    link.download = attachment.fileName || '附件'
+    document.body.appendChild(link)
+    link.click()
+    link.remove()
+    setTimeout(() => revokePreviewUrl(url), 1000)
+  } catch {
+    // The shared request interceptor has already shown the error message.
+  }
+}
 
 async function handleApprove() {
   if (submitting.value || !report.value || !canReview.value) return
@@ -495,7 +598,49 @@ async function handleReturn() {
                   {{ formatDateTime(message.createdAt) }} · 序号 {{ message.sequenceNo }}
                 </time>
               </header>
-              <p>{{ message.content || '（无文本内容）' }}</p>
+              <p v-if="message.content">{{ message.content }}</p>
+              <p v-else-if="!message.attachments?.length">（无文本内容）</p>
+              <div v-if="message.attachments?.length" class="message-attachments">
+                <template
+                  v-for="attachment in message.attachments"
+                  :key="attachment.id"
+                >
+                  <div
+                    v-if="attachment.kind === 'image'"
+                    class="message-attachment message-attachment--image"
+                  >
+                    <el-image
+                      v-if="messageAttachmentPreview(attachment)"
+                      class="message-attachment-image"
+                      :src="messageAttachmentPreview(attachment)"
+                      :preview-src-list="[messageAttachmentPreview(attachment)]"
+                      fit="cover"
+                      preview-teleported
+                      :alt="attachment.fileName"
+                    />
+                    <div v-else class="message-attachment-placeholder">
+                      <el-icon><Picture /></el-icon>
+                      <span>
+                        {{
+                          messageAttachmentPreviewFailed(attachment)
+                            ? '图片加载失败'
+                            : '图片加载中…'
+                        }}
+                      </span>
+                    </div>
+                  </div>
+                  <button
+                    v-else
+                    type="button"
+                    class="message-attachment message-attachment--file"
+                    @click="downloadMessageAttachment(attachment)"
+                  >
+                    <el-icon><Document /></el-icon>
+                    <span>{{ attachment.fileName }}</span>
+                    <small>{{ formatFileSize(attachment.sizeBytes) }}</small>
+                  </button>
+                </template>
+              </div>
             </article>
           </div>
           <p v-else class="message-empty">后端未返回可展示的问诊消息。</p>
@@ -732,6 +877,71 @@ h3 {
   line-height: 1.8;
   color: var(--mb-text-secondary);
   white-space: pre-wrap;
+}
+
+.message-attachments {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.message-attachment {
+  display: flex;
+  align-items: center;
+  max-width: 280px;
+  padding: 7px 9px;
+  color: var(--mb-text-secondary);
+  background-color: var(--mb-surface-muted);
+  border: 1px solid var(--mb-border);
+  border-radius: 8px;
+}
+
+.message-attachment--image {
+  padding: 0;
+  overflow: hidden;
+}
+
+.message-attachment-image {
+  display: block;
+  width: 112px;
+  height: 88px;
+  cursor: zoom-in;
+}
+
+.message-attachment-placeholder {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  justify-content: center;
+  width: 112px;
+  height: 88px;
+  font-size: 11px;
+  color: var(--mb-text-muted);
+  background-color: var(--mb-surface-muted);
+}
+
+.message-attachment--file {
+  gap: 7px;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.message-attachment--file:hover {
+  border-color: var(--mb-accent);
+}
+
+.message-attachment--file span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.message-attachment--file small {
+  flex: none;
+  font-size: 10px;
+  color: var(--mb-text-muted);
 }
 
 .message-empty {

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from datetime import datetime
+from typing import Literal
 from uuid import UUID
 
 from pydantic import Field, field_validator
@@ -50,6 +51,7 @@ class PatientMessageCreateRequest(CamelModel):
     """Request data for one patient message in the active consultation."""
 
     content: str = Field(min_length=1, max_length=2000)
+    content_type: MessageContentType = MessageContentType.text
 
     @field_validator("content")
     @classmethod
@@ -58,6 +60,26 @@ class PatientMessageCreateRequest(CamelModel):
         if not value:
             raise ValueError("content must not be blank")
         return value
+
+
+class MessageAttachment(CamelModel):
+    """Public metadata for one image/file linked to a consultation message."""
+
+    id: int = Field(ge=1)
+    kind: Literal["image", "file"]
+    file_name: str = Field(min_length=1, max_length=255)
+    mime_type: str = Field(min_length=1, max_length=100)
+    size_bytes: int = Field(gt=0)
+
+
+class AIConsultationAttachmentUploadResponse(CamelModel):
+    """Staged upload returned before a message references the attachment."""
+
+    upload_id: UUID
+    kind: Literal["image", "file"]
+    file_name: str = Field(min_length=1, max_length=255)
+    mime_type: str = Field(min_length=1, max_length=100)
+    size_bytes: int = Field(gt=0)
 
 
 class ConsultationMessage(CamelModel):
@@ -74,6 +96,7 @@ class ConsultationMessage(CamelModel):
     agent_name: str | None = Field(default=None, max_length=100)
     content_type: MessageContentType
     content: str | None = None
+    attachments: list[MessageAttachment] = Field(default_factory=list)
     created_at: datetime
 
 
@@ -87,6 +110,8 @@ class AIConsultationRead(CamelModel):
     status: ConsultationStatus
     risk_level: RiskLevel | None = None
     last_sequence_no: int = Field(ge=0)
+    should_suggest_end: bool = False
+    information_gaps: list[str] = Field(default_factory=list)
     started_at: datetime
     ended_at: datetime | None = None
     created_at: datetime
@@ -102,11 +127,31 @@ class AIConsultationListResponse(CamelModel):
     total: int = Field(ge=0)
 
 
-class SendAIConsultationMessageRequest(PatientMessageCreateRequest):
+class SendAIConsultationMessageRequest(CamelModel):
     """One patient turn with optimistic-concurrency and idempotency tokens."""
 
+    content: str = Field(min_length=1, max_length=2000)
     base_sequence_no: int = Field(ge=0)
     client_message_id: UUID
+    attachment_upload_ids: list[UUID] = Field(default_factory=list, max_length=5)
+
+    @field_validator("content")
+    @classmethod
+    def validate_content(cls, value: str) -> str:
+        value = value.strip()
+        if not value:
+            raise ValueError("content must not be blank")
+        return value
+
+    @field_validator("attachment_upload_ids")
+    @classmethod
+    def validate_attachment_upload_ids(
+        cls,
+        value: list[UUID],
+    ) -> list[UUID]:
+        if len(value) != len(set(value)):
+            raise ValueError("attachment upload ids must be unique")
+        return value
 
 
 class SendAIConsultationMessageResponse(CamelModel):
@@ -117,6 +162,12 @@ class SendAIConsultationMessageResponse(CamelModel):
     consultation: AIConsultationRead
     report: MedicalReportDetail | None = None
     report_generation_failed: bool = False
+
+
+class CompleteAIConsultationRequest(CamelModel):
+    """Patient request to end a consultation, optionally before all topics are filled."""
+
+    allow_incomplete: bool = False
 
 
 class CompleteAIConsultationResponse(AIConsultationRead):

@@ -70,8 +70,15 @@ class MedicalReportService:
         self,
         patient_id: int,
         consultation_id: int,
+        *,
+        allow_incomplete: bool = False,
     ) -> MedicalReportDetail:
-        """Generate one report if absent, otherwise return the existing row."""
+        """Generate one report if absent, otherwise return the existing row.
+
+        The explicit ``allow_incomplete`` path is used when a patient ends a
+        consultation early; unresolved information gaps stay visible in the
+        generated report.
+        """
 
         consultation = self._owned_consultation(patient_id, consultation_id)
         if consultation is None:
@@ -86,7 +93,7 @@ class MedicalReportService:
             return self._existing_report_detail(existing, patient_id)
 
         context = self._restore_context(patient_id, consultation_id)
-        validate_report_context(context)
+        validate_report_context(context, allow_incomplete=allow_incomplete)
 
         # Do not hold a database transaction while the report model runs.
         self._session.rollback()
@@ -351,9 +358,19 @@ def parse_report_content(raw_content: Any) -> ReportContent:
         ) from exc
 
 
-def validate_report_context(context: RunContext) -> None:
-    """Require a completed, sufficiently informed consultation context."""
+def validate_report_context(
+    context: RunContext,
+    *,
+    allow_incomplete: bool = False,
+) -> None:
+    """Require a completed, sufficiently informed consultation context.
 
+    ``allow_incomplete`` is only passed for an explicit patient-requested early
+    ending; the remaining gaps are preserved in the report content.
+    """
+
+    if allow_incomplete:
+        return
     if not context.state.should_suggest_end:
         raise MedicalReportConflictError(
             "consultation is not ready for report generation"

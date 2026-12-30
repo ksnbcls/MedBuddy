@@ -9,6 +9,7 @@ from app.ai.consultation.prompting import (
     read_prompt,
     require_llm_client,
     serialize_agent_input,
+    serialize_patient_context,
 )
 from app.ai.consultation.schemas import (
     IntakeAgentInput,
@@ -40,6 +41,7 @@ class IntakeAgent(BaseAgent[IntakeAgentInput, IntakeAgentOutput]):
                     mode="json",
                 ),
                 "recentMessages": public_message_history(context),
+                "patientContext": serialize_patient_context(context),
                 "input": serialize_agent_input(task.payload),
             },
         )

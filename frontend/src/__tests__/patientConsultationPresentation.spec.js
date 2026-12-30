@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 
 import {
+  agentDisplayName,
   consultationStatusLabel,
   formatMessageTime,
   messageSenderLabel,
@@ -25,6 +26,15 @@ describe('患者问诊展示与错误映射', () => {
   it('患者端只标记后端公开的消息发送者', () => {
     expect(messageSenderLabel('patient')).toBe('患者')
     expect(messageSenderLabel('main_agent')).toBe('AI 主智能体')
+  })
+
+  it('后端专科 Agent 名称映射为前端中文名称', () => {
+    expect(agentDisplayName('guide_agent')).toBe('全科智能体')
+    expect(agentDisplayName('cardiology_agent')).toBe('心血管智能体')
+    expect(agentDisplayName('respiratory_agent')).toBe('呼吸智能体')
+    expect(agentDisplayName('neurology_agent')).toBe('神经内科智能体')
+    expect(agentDisplayName('pharmacy_agent')).toBe('用药安全智能体')
+    expect(agentDisplayName('unknown_agent')).toBe('unknown_agent')
   })
 
   it.each([

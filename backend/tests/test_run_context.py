@@ -18,6 +18,11 @@ from app.schemas import (
     RiskLevel,
     SymptomInfo,
 )
+from app.schemas.patient_clinical_context import (
+    PatientClinicalContext,
+    PatientDemographicsContext,
+    PatientHealthProfileContext,
+)
 
 
 def _context() -> RunContext:
@@ -97,6 +102,32 @@ def test_run_context_deep_copies_supplied_state_and_messages() -> None:
     assert initial_state.patient_reported.symptoms[0].notes is None
     assert initial_state.information_gaps == ["体温"]
     assert initial_messages[0].content == "咳嗽三天"
+
+
+def test_clinical_context_is_deep_copied_between_runs() -> None:
+    patient_context = PatientClinicalContext(
+        demographics=PatientDemographicsContext(age_years=42, gender="男"),
+        health_profile=PatientHealthProfileContext(
+            allergies=["青霉素过敏"],
+            chronic_diseases=["高血压"],
+        ),
+    )
+    first = RunContext(
+        consultation_id=101,
+        patient_id=202,
+        patient_context=patient_context,
+    )
+    second = RunContext(
+        consultation_id=101,
+        patient_id=202,
+        patient_context=patient_context,
+    )
+
+    first.patient_context.health_profile.allergies.append("磺胺类过敏")
+
+    assert patient_context.health_profile.allergies == ["青霉素过敏"]
+    assert second.patient_context.health_profile.allergies == ["青霉素过敏"]
+    assert first.patient_context is not second.patient_context
 
 
 def test_contexts_from_same_initial_objects_are_independent() -> None:

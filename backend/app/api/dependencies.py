@@ -20,6 +20,7 @@ from app.core.security import (
     TokenService,
 )
 from app.db.session import get_db
+from app.services.ai_attachment_service import AIAttachmentService
 from app.services.ai_consultation_service import AIConsultationService
 from app.services.auth_service import (
     AuthService,
@@ -163,6 +164,12 @@ def get_consultation_flow_service() -> ConsultationFlowService:
     return ConsultationFlowService(get_llm_client())
 
 
+def get_ai_attachment_service(
+    db: Annotated[Session, Depends(get_db)],
+) -> AIAttachmentService:
+    return AIAttachmentService(db)
+
+
 def get_ai_consultation_service(
     db: Annotated[Session, Depends(get_db)],
     flow_service: Annotated[
@@ -173,8 +180,17 @@ def get_ai_consultation_service(
         MedicalReportService,
         Depends(get_medical_report_service),
     ],
+    attachment_service: Annotated[
+        AIAttachmentService,
+        Depends(get_ai_attachment_service),
+    ],
 ) -> AIConsultationService:
-    return AIConsultationService(db, flow_service, report_service)
+    return AIConsultationService(
+        db,
+        flow_service,
+        report_service,
+        attachment_service,
+    )
 
 
 def get_doctor_report_review_service(
