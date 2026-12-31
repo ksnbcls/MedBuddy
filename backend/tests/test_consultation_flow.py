@@ -457,7 +457,7 @@ def test_existing_emergency_keeps_emergency_advice_over_new_high_risk() -> None:
     assert result.end_reason == "emergency_risk"
 
 
-def test_high_risk_calls_guide_but_puts_advice_first() -> None:
+def test_high_risk_calls_guide_without_prepending_advice() -> None:
     fake = FakeLLM(
         [
             _intake_response(_INITIAL_FACTS),
@@ -487,9 +487,7 @@ def test_high_risk_calls_guide_but_puts_advice_first() -> None:
     assert len(fake.requests) == 3
     assert context.risk_advice == "请尽快到医院就诊评估。"
     assert result.state.risk_level == RiskLevel.high
-    assert result.reply == (
-        "请尽快到医院就诊评估。\n\n" + _INITIAL_GUIDE_REPLY
-    )
+    assert result.reply == _INITIAL_GUIDE_REPLY
     assert result.should_suggest_end is False
     guide_input = _request_payload(fake, 2)["input"]
     assert guide_input["riskAssessment"]["riskLevel"] == "high"
@@ -528,10 +526,7 @@ def test_risk_level_never_downgrades_between_turns() -> None:
 
     assert result.state.risk_level == RiskLevel.high
     assert result.state.red_flags[0].symptom == "胸痛"
-    assert result.reply.startswith(
-        "您目前的情况存在需要尽快就医评估的风险信号"
-    )
-    assert result.reply.endswith(_INITIAL_GUIDE_REPLY)
+    assert result.reply == _INITIAL_GUIDE_REPLY
     guide_input = _request_payload(fake, 2)["input"]
     assert guide_input["riskAssessment"]["riskLevel"] == "high"
     assert guide_input["riskAssessment"]["urgentAdvice"]
@@ -783,7 +778,7 @@ def test_high_history_risk_advice_survives_moderate_follow_up() -> None:
 
     assert result.state.risk_level == RiskLevel.high
     assert context.risk_advice == historical_advice
-    assert result.reply.startswith(historical_advice)
+    assert result.reply == _INITIAL_GUIDE_REPLY
     guide_input = _request_payload(fake, 2)["input"]
     assert guide_input["riskAssessment"]["riskLevel"] == "high"
     assert (

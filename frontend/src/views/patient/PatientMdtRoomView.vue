@@ -83,16 +83,16 @@ function submitSupplement() {
 function leaveRoom() {
   mdtStore.exitRoom(taskId.value, patientId.value)
   ElMessage.success('已退出会诊室，会诊仍将继续')
-  router.push('/mdt-center')
+  router.push('/my-treatment?tab=mdt')
 }
 </script>
 
 <template>
   <section class="mdt-room-page mb-page">
     <header class="room-head">
-      <el-button text class="room-back" @click="router.push('/mdt-center')">
+      <el-button text class="room-back" @click="router.push('/my-treatment?tab=mdt')">
         <el-icon><ArrowLeft /></el-icon>
-        返回会诊中心
+        返回我的诊疗
       </el-button>
       <div class="room-title">
         <h1>{{ authorized ? task?.topic : '会诊室' }}</h1>
@@ -106,22 +106,22 @@ function leaveRoom() {
     <div v-if="!authorized" class="mb-panel room-error">
       <h2>无权进入该会诊室</h2>
       <p>只能进入发送给当前患者的会诊任务。</p>
-      <el-button type="primary" plain @click="router.push('/mdt-center')">返回会诊中心</el-button>
+      <el-button type="primary" plain @click="router.push('/my-treatment?tab=mdt')">返回我的诊疗</el-button>
     </div>
 
     <div v-else-if="!['accepted', 'joined'].includes(task.participation)" class="mb-panel room-error">
       <h2>尚未接受会诊邀请</h2>
-      <p>请先在会诊中心接受邀请并确认收费方案后再进入会诊室。</p>
-      <el-button type="primary" plain @click="router.push('/mdt-center')">返回会诊中心</el-button>
+      <p>请先在我的诊疗中接受邀请并确认收费方案后再进入会诊室。</p>
+      <el-button type="primary" plain @click="router.push('/my-treatment?tab=mdt')">返回我的诊疗</el-button>
     </div>
 
     <div v-else-if="!task.feeConfirmedAt" class="mb-panel room-error">
       <h2>尚未确认收费方案</h2>
       <p>
         本次会诊收费固定为 ¥{{ MDT_FEE_AMOUNT.toFixed(2) }}，
-        请先在会诊中心确认收费方案后再进入会诊室。
+        请先在我的诊疗中确认收费方案后再进入会诊室。
       </p>
-      <el-button type="primary" plain @click="router.push('/mdt-center')">返回会诊中心</el-button>
+      <el-button type="primary" plain @click="router.push('/my-treatment?tab=mdt')">返回我的诊疗</el-button>
     </div>
 
     <div v-else class="room-layout">

@@ -90,6 +90,15 @@ export function formatDateTime(value) {
   return text
 }
 
+export function formatDateTimeMinute(value) {
+  if (!value) return '—'
+  const text = String(value)
+  if (text.includes('T')) {
+    return text.replace('T', ' ').replace(/\.\d+/, '').slice(0, 16)
+  }
+  return text.slice(0, 16)
+}
+
 export function formatMessageTime(value) {
   if (!value) return ''
   const text = String(value)

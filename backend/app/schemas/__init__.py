@@ -9,6 +9,13 @@ from app.schemas.ai_consultation import (
     MessageAttachment,
     PatientMessageCreateRequest,
 )
+from app.schemas.attachment_upload_session import (
+    AttachmentUploadSessionCreateRequest,
+    AttachmentUploadSessionCreated,
+    AttachmentUploadSessionInfo,
+    AttachmentUploadSessionItem,
+    PublicAttachmentUploadSessionInfo,
+)
 from app.schemas.base import CamelModel
 from app.schemas.consultation_state import (
     AIInference,
@@ -47,6 +54,10 @@ from app.schemas.report import (
 __all__ = [
     "AIInference",
     "AIConsultationAttachmentUploadResponse",
+    "AttachmentUploadSessionCreateRequest",
+    "AttachmentUploadSessionCreated",
+    "AttachmentUploadSessionInfo",
+    "AttachmentUploadSessionItem",
     "CamelModel",
     "CompleteAIConsultationRequest",
     "ConfidenceLevel",
@@ -71,6 +82,7 @@ __all__ = [
     "PatientHealthProfileContext",
     "PatientMessageCreateRequest",
     "PatientReportedInfo",
+    "PublicAttachmentUploadSessionInfo",
     "RedFlag",
     "ReportContent",
     "ReportReviewStatus",

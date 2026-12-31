@@ -3,6 +3,8 @@ import MainLayout from '@/layouts/MainLayout.vue'
 const LoginView = () => import('@/views/auth/LoginView.vue')
 const RegisterView = () => import('@/views/auth/RegisterView.vue')
 const ForgotPasswordView = () => import('@/views/auth/ForgotPasswordView.vue')
+const MobileAttachmentUploadView = () =>
+  import('@/views/patient/MobileAttachmentUploadView.vue')
 
 const DashboardView = () => import('@/views/DashboardView.vue')
 const PatientsView = () => import('@/views/doctor/PatientsView.vue')
@@ -11,10 +13,9 @@ const MdtRecordsView = () => import('@/views/doctor/MdtRecordsView.vue')
 const MdtView = () => import('@/views/doctor/MdtView.vue')
 const ProfileView = () => import('@/views/ProfileView.vue')
 const PatientHomeView = () => import('@/views/patient/PatientHomeView.vue')
-const PatientCasesView = () => import('@/views/patient/PatientCasesView.vue')
+const PatientTreatmentView = () => import('@/views/patient/PatientTreatmentView.vue')
 const PatientReportsView = () => import('@/views/patient/PatientReportsView.vue')
 const PatientConsultationView = () => import('@/views/patient/PatientConsultationView.vue')
-const PatientMdtCenterView = () => import('@/views/patient/PatientMdtCenterView.vue')
 const PatientMdtRoomView = () => import('@/views/patient/PatientMdtRoomView.vue')
 const PatientDoctorsView = () => import('@/views/patient/PatientDoctorsView.vue')
 const AdminDashboardView = () => import('@/views/admin/AdminDashboardView.vue')
@@ -63,11 +64,18 @@ export const moduleRoutes = [
   },
   {
     path: 'mdt-center',
-    name: 'mdt-center',
-    component: PatientMdtCenterView,
+    redirect: (to) => ({
+      name: 'my-treatment',
+      query: { ...to.query, tab: 'mdt' },
+    }),
+  },
+  {
+    path: 'my-treatment',
+    name: 'my-treatment',
+    component: PatientTreatmentView,
     meta: {
-      title: '会诊中心',
-      description: '查看会诊邀请、待参加会诊与历史会诊记录。',
+      title: '我的诊疗',
+      description: '查看问诊记录、会诊邀请与历史会诊。',
     },
   },
   {
@@ -81,12 +89,7 @@ export const moduleRoutes = [
   },
   {
     path: 'my-cases',
-    name: 'my-cases',
-    component: PatientCasesView,
-    meta: {
-      title: '我的病例',
-      description: '查看就诊记录、诊断结果与随访安排。',
-    },
+    redirect: { name: 'my-treatment' },
   },
   {
     path: 'reports',
@@ -237,9 +240,8 @@ const ROUTE_ROLES = {
   experts: ['doctor'],
   home: ['patient'],
   consultation: ['patient'],
-  'mdt-center': ['patient'],
+  'my-treatment': ['patient'],
   'mdt-room/:taskId': ['patient'],
-  'my-cases': ['patient'],
   reports: ['patient'],
   'my-doctors': ['patient'],
   profile: ['patient', 'doctor'],
@@ -274,6 +276,16 @@ export const routes = [
     name: 'forgot-password',
     component: ForgotPasswordView,
     meta: { title: '找回密码', public: true },
+  },
+  {
+    path: '/mobile-attachment-upload',
+    name: 'mobile-attachment-upload',
+    component: MobileAttachmentUploadView,
+    meta: {
+      title: '上传附件',
+      public: true,
+      allowAuthenticatedPublic: true,
+    },
   },
   {
     path: '/',

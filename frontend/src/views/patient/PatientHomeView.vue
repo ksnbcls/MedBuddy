@@ -76,10 +76,10 @@ const quickActions = [
     icon: 'ChatDotRound',
   },
   {
-    path: '/my-cases',
-    title: '我的病例',
-    desc: '查看诊断结果与随访记录',
-    icon: 'FolderOpened',
+    path: '/my-treatment',
+    title: '我的诊疗',
+    desc: '查看问诊记录、病例与会诊安排',
+    icon: 'ChatLineSquare',
   },
   {
     path: '/reports',
@@ -224,7 +224,7 @@ const quickActions = [
       <section class="mb-panel panel">
         <header class="panel-head">
           <h2>就诊动态</h2>
-          <RouterLink class="panel-link" to="/my-cases">
+          <RouterLink class="panel-link" to="/my-treatment">
             查看全部
             <el-icon><ArrowRight /></el-icon>
           </RouterLink>

@@ -9,6 +9,8 @@ EXPECTED_TABLES = {
     "account_role",
     "ai_consultation",
     "ai_consultation_message",
+    "attachment_upload_item",
+    "attachment_upload_session",
     "audit_log",
     "department",
     "doctor",
@@ -196,12 +198,12 @@ def test_select_one_works(test_database_engine) -> None:
         assert connection.execute(text("SELECT 1")).scalar_one() == 1
 
 
-def test_existing_database_has_expected_27_tables(
+def test_existing_database_has_expected_29_tables(
     test_database_engine,
 ) -> None:
     tables = set(inspect(test_database_engine).get_table_names())
 
-    assert len(tables) == 27
+    assert len(tables) == 29
     assert tables == EXPECTED_TABLES
 
 

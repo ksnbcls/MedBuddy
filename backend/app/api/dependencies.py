@@ -22,6 +22,9 @@ from app.core.security import (
 from app.db.session import get_db
 from app.services.ai_attachment_service import AIAttachmentService
 from app.services.ai_consultation_service import AIConsultationService
+from app.services.attachment_upload_session_service import (
+    AttachmentUploadSessionService,
+)
 from app.services.auth_service import (
     AuthService,
     AuthenticatedAccount,
@@ -168,6 +171,16 @@ def get_ai_attachment_service(
     db: Annotated[Session, Depends(get_db)],
 ) -> AIAttachmentService:
     return AIAttachmentService(db)
+
+
+def get_attachment_upload_session_service(
+    db: Annotated[Session, Depends(get_db)],
+    attachment_service: Annotated[
+        AIAttachmentService,
+        Depends(get_ai_attachment_service),
+    ],
+) -> AttachmentUploadSessionService:
+    return AttachmentUploadSessionService(db, attachment_service)
 
 
 def get_ai_consultation_service(

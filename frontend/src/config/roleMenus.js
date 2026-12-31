@@ -14,7 +14,7 @@ export const ROLE_DEFINITIONS = {
     shortLabel: '患者',
     icon: 'User',
     home: '/home',
-    description: '面向患者的自助问诊、病例与报告入口',
+    description: '面向患者的自助问诊、诊疗记录与报告入口',
   },
   doctor: {
     key: 'doctor',
@@ -40,8 +40,7 @@ export const roleMenus = {
   patient: [
     { title: '首页', path: '/home', icon: 'HomeFilled' },
     { title: 'AI 问诊', path: '/consultation', icon: 'ChatDotRound' },
-    { title: '会诊中心', path: '/mdt-center', icon: 'ChatLineSquare' },
-    { title: '我的病例', path: '/my-cases', icon: 'FolderOpened' },
+    { title: '我的诊疗', path: '/my-treatment', icon: 'ChatLineSquare' },
     { title: '我的报告', path: '/reports', icon: 'Document' },
     { title: '我的医生', path: '/my-doctors', icon: 'UserFilled' },
     { title: '个人中心', path: '/profile', icon: 'User' },

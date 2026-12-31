@@ -19,7 +19,7 @@ router.beforeEach((to) => {
     return { name: 'login', query: { redirect: to.fullPath } }
   }
 
-  if (authStore.isAuthenticated && isPublic) {
+  if (authStore.isAuthenticated && isPublic && !to.meta?.allowAuthenticatedPublic) {
     return authStore.homePath
   }
 

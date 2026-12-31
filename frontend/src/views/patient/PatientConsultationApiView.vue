@@ -1,8 +1,8 @@
 <script setup>
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { Close, Cpu, Document, Paperclip, Picture, Top } from '@element-plus/icons-vue'
+import { Close, Cpu, Document, Microphone, Paperclip, Picture, Top } from '@element-plus/icons-vue'
 
 import PageHeader from '@/components/common/PageHeader.vue'
 import {
@@ -12,63 +12,27 @@ import {
   downloadAiConsultationAttachment,
   getAiConsultation,
   listAiConsultationMessages,
-  listAiConsultations,
   sendAiConsultationMessage,
-  uploadAiConsultationAttachment,
 } from '@/api/aiConsultations'
-import { listPatientReports } from '@/api/patientReports'
+import {
+  createAttachmentUploadSession,
+  getAttachmentUploadSession,
+  revokeAttachmentUploadSession,
+} from '@/api/attachmentUploadSessions'
 import { useAuthStore } from '@/stores/auth'
+import { MAX_ATTACHMENTS_PER_MESSAGE, formatFileSize } from '@/utils/aiAttachmentRules'
 import {
   agentDisplayName,
   consultationStatusLabel,
-  consultationStatusType,
-  formatDateTime,
+  formatDateTimeMinute,
   formatMessageTime,
   messageContentTypeLabel,
   messageSenderLabel,
   patientConsultationErrorText,
-  reportStatusLabel,
-  reportStatusType,
-  riskLevelLabel,
-  riskLevelType,
 } from '@/utils/patientConsultationPresentation'
+import qrcode from '@/vendor/qrcode.js'
 
-const LIST_PAGE_SIZE = 5
 const MESSAGE_PAGE_LIMIT = 200
-const REPORT_PAGE_SIZE = 100
-const MAX_REPORT_PAGES = 20
-const MAX_ATTACHMENTS_PER_MESSAGE = 5
-const MAX_IMAGE_BYTES = 10 * 1024 * 1024
-const MAX_FILE_BYTES = 20 * 1024 * 1024
-const IMAGE_ATTACHMENT_EXTENSIONS = new Set(['jpg', 'jpeg', 'png', 'webp', 'gif'])
-const FILE_ATTACHMENT_EXTENSIONS = new Set([
-  'pdf',
-  'doc',
-  'docx',
-  'xls',
-  'xlsx',
-  'txt',
-  'csv',
-])
-const ATTACHMENT_ACCEPT = [
-  '.jpg',
-  '.jpeg',
-  '.png',
-  '.webp',
-  '.gif',
-  '.pdf',
-  '.doc',
-  '.docx',
-  '.xls',
-  '.xlsx',
-  '.txt',
-  '.csv',
-  'image/jpeg',
-  'image/png',
-  'image/webp',
-  'image/gif',
-  'application/pdf',
-].join(',')
 
 const quickPrompts = [
   { label: '胸闷气短', text: '最近两周反复胸闷、气短，活动后更明显。' },
@@ -82,15 +46,6 @@ const route = useRoute()
 const router = useRouter()
 
 const patientName = computed(() => authStore.user?.name || '患者')
-const patientId = computed(() => authStore.user?.patientId ?? null)
-const patientAccount = computed(() => authStore.user?.account || '—')
-
-const consultations = ref([])
-const listPage = ref(1)
-const listTotal = ref(0)
-const listLoading = ref(false)
-const listLoaded = ref(false)
-const listError = ref('')
 
 const selected = ref(null)
 const messages = ref([])
@@ -101,19 +56,11 @@ const sendError = ref('')
 const createError = ref('')
 const actionError = ref('')
 
-const reportInfo = ref(null)
-const reportGenerationFailed = ref(false)
-const reportLoading = ref(false)
-const reportError = ref('')
-
 const draft = ref('')
-const fileInputRef = ref(null)
 const pendingAttachments = ref([])
-const uploadingAttachments = ref(0)
 const attachmentPreviews = ref({})
 const failedAttachmentPreviews = ref({})
 const attachmentPreviewRequests = new Set()
-const pendingPreviewUrls = new Map()
 const messagePreviewUrls = new Map()
 const sending = ref(false)
 const creating = ref(false)
@@ -122,9 +69,26 @@ const cancelling = ref(false)
 const confirming = ref(false)
 const messagesRef = ref(null)
 
-let listRequestId = 0
+const qrDialogVisible = ref(false)
+const qrLoading = ref(false)
+const qrError = ref('')
+const qrSession = ref(null)
+const qrProcessedUploadIds = new Set()
+let qrCreateRequestId = 0
+let qrPollTimer = null
+let qrPollInFlight = false
+
+const SpeechRecognitionCtor =
+  typeof window !== 'undefined'
+    ? window.SpeechRecognition || window.webkitSpeechRecognition
+    : null
+const voiceSupported = Boolean(SpeechRecognitionCtor)
+const listening = ref(false)
+let recognition = null
+let speechPrefix = ''
+let speechFinalText = ''
+
 let selectionRequestId = 0
-let reportRequestId = 0
 let syncingQuery = false
 let pendingClientId = ''
 let pendingClientContent = ''
@@ -153,37 +117,80 @@ const composerDisabled = computed(
     Boolean(selectedStatus.value && selectedStatus.value !== 'ongoing'),
 )
 
-const hasUploadingAttachments = computed(
-  () =>
-    uploadingAttachments.value > 0 ||
-    pendingAttachments.value.some((attachment) => attachment.uploading),
-)
 const hasReadyAttachments = computed(
   () =>
     pendingAttachments.value.length > 0 &&
-    pendingAttachments.value.every(
-      (attachment) => attachment.uploadId && !attachment.uploading,
-    ),
+    pendingAttachments.value.every((attachment) => attachment.uploadId),
 )
 const sendDisabled = computed(
   () =>
     composerDisabled.value ||
-    hasUploadingAttachments.value ||
+    listening.value ||
     (!draft.value.trim() && !pendingAttachments.value.length) ||
     (pendingAttachments.value.length > 0 && !hasReadyAttachments.value),
 )
 const attachmentDisabled = computed(
   () =>
     composerDisabled.value ||
-    hasUploadingAttachments.value ||
     pendingAttachments.value.length >= MAX_ATTACHMENTS_PER_MESSAGE,
 )
 const quickDisabled = computed(
   () =>
     isBusy.value ||
     messagesLoading.value ||
+    listening.value ||
     Boolean(selectedStatus.value && selectedStatus.value !== 'ongoing'),
 )
+
+const voiceDisabled = computed(
+  () =>
+    composerDisabled.value ||
+    sending.value ||
+    messagesLoading.value ||
+    !voiceSupported,
+)
+const voiceButtonTitle = computed(() => {
+  if (!voiceSupported) return '当前浏览器不支持语音输入'
+  if (listening.value) return '结束语音输入'
+  return '语音输入'
+})
+
+function publicAppBaseUrl() {
+  const configured = String(import.meta.env.VITE_PUBLIC_APP_URL || '').trim()
+  if (configured) return configured.replace(/\/+$/, '')
+  const origin =
+    typeof window !== 'undefined' ? window.location.origin : ''
+  const basePath = String(import.meta.env.BASE_URL || '/').replace(/\/+$/, '')
+  return `${origin}${basePath}`.replace(/\/+$/, '') || origin
+}
+
+const qrUploadUrl = computed(() => {
+  const token = qrSession.value?.token
+  if (!token) return ''
+  return `${publicAppBaseUrl()}/mobile-attachment-upload?token=${encodeURIComponent(token)}`
+})
+
+const qrSvg = computed(() => {
+  if (!qrUploadUrl.value) return ''
+  try {
+    const qr = qrcode(0, 'M')
+    qr.addData(qrUploadUrl.value)
+    qr.make()
+    return qr.createSvgTag({ cellSize: 4, margin: 2, scalable: true })
+  } catch {
+    return ''
+  }
+})
+
+const qrLocalhostWarning = computed(() => {
+  if (!qrUploadUrl.value) return false
+  try {
+    const hostname = new URL(qrUploadUrl.value).hostname
+    return ['localhost', '127.0.0.1', '::1'].includes(hostname)
+  } catch {
+    return false
+  }
+})
 
 const canEndConsultation = computed(
   () =>
@@ -203,38 +210,11 @@ const completionReady = computed(
   () => !informationGaps.value.length && Boolean(selected.value?.shouldSuggestEnd),
 )
 
-const allowIncompleteCompletion = computed(
-  () =>
-    Boolean(selected.value) &&
-    (!selected.value.shouldSuggestEnd || informationGaps.value.length > 0),
-)
-
 const visibleMessages = computed(() =>
   messages.value.filter((message) =>
     ['patient', 'main_agent'].includes(message?.senderType),
   ),
 )
-
-const activeTopic = computed(() => {
-  if (selected.value?.chiefComplaint) return selected.value.chiefComplaint
-  return (
-    visibleMessages.value.find((message) => message.senderType === 'patient')?.content ?? ''
-  )
-})
-
-const aiAgentNames = computed(() => {
-  const names = []
-  visibleMessages.value.forEach((message) => {
-    if (
-      message.senderType === 'main_agent' &&
-      message.agentName &&
-      !names.includes(message.agentName)
-    ) {
-      names.push(message.agentName)
-    }
-  })
-  return names.map((name) => agentDisplayName(name))
-})
 
 const consultStatus = computed(() => {
   if (messagesLoading.value) return '加载中'
@@ -262,92 +242,6 @@ const consultStatusType = computed(
     })[consultStatus.value] ?? 'info',
 )
 
-const reportState = computed(() => {
-  if (!selected.value) return null
-  if (isCancelled.value) {
-    return {
-      label: '已取消，不生成报告',
-      type: 'info',
-      detail: '取消问诊不会触发报告生成。',
-    }
-  }
-  if (isOngoing.value) {
-    if (ending.value) {
-      return {
-        label: '报告生成中…',
-        type: 'warning',
-        detail: '后端正在结束问诊并生成待审核报告。',
-      }
-    }
-    return {
-      label: sending.value ? 'AI 分析中' : '问诊进行中',
-      type: sending.value ? 'warning' : 'primary',
-      detail: '问诊结束后，后端会自动生成报告并进入医生审核流程。',
-    }
-  }
-  if (ending.value) {
-    return {
-      label: '报告生成中…',
-      type: 'warning',
-      detail: '后端正在尝试生成报告。',
-    }
-  }
-  if (reportGenerationFailed.value) {
-    return {
-      label: '报告生成失败',
-      type: 'danger',
-      detail: '问诊已完成，但后端报告生成失败。请点击“重试生成报告”。',
-    }
-  }
-  if (reportLoading.value) {
-    return {
-      label: '报告状态查询中…',
-      type: 'info',
-      detail: '正在从后端查询该问诊对应的报告状态。',
-    }
-  }
-  if (reportError.value) {
-    return {
-      label: '报告状态暂不可用',
-      type: 'warning',
-      detail: reportError.value,
-    }
-  }
-  if (reportInfo.value) {
-    let detail = '仅展示报告状态，不展示完整报告正文。'
-    if (reportInfo.value.reviewStatus === 'returned') {
-      detail = reportInfo.value.reviewerComment
-        ? `退回原因：${reportInfo.value.reviewerComment}`
-        : '报告已被医生退回，本轮不展示完整正文。'
-    } else if (reportInfo.value.reviewStatus === 'approved') {
-      detail = '报告已通过医生审核；本轮不展示完整报告正文，也不处理支付。'
-    }
-    return {
-      label: reportStatusLabel(reportInfo.value.reviewStatus),
-      type: reportStatusType(reportInfo.value.reviewStatus),
-      detail,
-    }
-  }
-  return {
-    label: '报告未生成',
-    type: 'warning',
-    detail: '后端未找到该问诊对应的报告，可尝试重试生成。',
-  }
-})
-
-const canRetryReport = computed(
-  () =>
-    isCompleted.value &&
-    !isBusy.value &&
-    !reportLoading.value &&
-    !reportError.value &&
-    (!reportInfo.value || reportGenerationFailed.value),
-)
-
-const canRequeryReport = computed(
-  () => isCompleted.value && !isBusy.value && !reportLoading.value && Boolean(reportError.value),
-)
-
 function parseConsultationId(value) {
   const raw = Array.isArray(value) ? value[0] : value
   const id = Number(raw)
@@ -358,11 +252,9 @@ function pickConsultation(source) {
   if (!source) return null
   return {
     id: source.id,
-    consultationNo: source.consultationNo,
     title: source.title,
     chiefComplaint: source.chiefComplaint ?? null,
     status: source.status,
-    riskLevel: source.riskLevel ?? null,
     lastSequenceNo: Number(source.lastSequenceNo ?? 0),
     shouldSuggestEnd: Boolean(source.shouldSuggestEnd),
     informationGaps: Array.isArray(source.informationGaps)
@@ -373,43 +265,6 @@ function pickConsultation(source) {
     createdAt: source.createdAt,
     updatedAt: source.updatedAt,
   }
-}
-
-function normalizeReport(source) {
-  if (!source) return null
-  return {
-    id: source.id,
-    reportNo: source.reportNo,
-    reportType: source.reportType,
-    aiConsultationId: source.aiConsultationId,
-    title: source.title,
-    reviewStatus: source.reviewStatus,
-    contentAvailable: Boolean(source.contentAvailable),
-    publishedAt: source.publishedAt ?? null,
-    reviewerComment: source.reviewerComment ?? null,
-    createdAt: source.createdAt,
-    updatedAt: source.updatedAt,
-  }
-}
-
-function applyReport(source, failed = false) {
-  reportInfo.value = normalizeReport(source)
-  reportGenerationFailed.value = Boolean(failed)
-  reportError.value = ''
-}
-
-function clearReport() {
-  reportInfo.value = null
-  reportGenerationFailed.value = false
-  reportError.value = ''
-  reportLoading.value = false
-}
-
-function updateListItem(consultation) {
-  if (!consultation) return
-  consultations.value = consultations.value.map((item) =>
-    item.id === consultation.id ? { ...item, ...consultation } : item,
-  )
 }
 
 function scrollToBottom() {
@@ -449,57 +304,14 @@ function newClientMessageId() {
   })
 }
 
-function formatFileSize(sizeBytes) {
-  const size = Number(sizeBytes)
-  if (!Number.isFinite(size) || size <= 0) return '0 KB'
-  if (size < 1024) return `${size} B`
-  if (size < 1024 * 1024) return `${(size / 1024).toFixed(1)} KB`
-  return `${(size / (1024 * 1024)).toFixed(1)} MB`
-}
-
-function attachmentExtension(fileName) {
-  const match = /\.([^.]+)$/.exec(String(fileName || ''))
-  return match ? match[1].toLowerCase() : ''
-}
-
-function attachmentKind(fileName) {
-  const extension = attachmentExtension(fileName)
-  if (IMAGE_ATTACHMENT_EXTENSIONS.has(extension)) return 'image'
-  if (FILE_ATTACHMENT_EXTENSIONS.has(extension)) return 'file'
-  return ''
-}
-
-function attachmentValidationMessage(file) {
-  if (!file || !file.size) return '附件不能为空'
-  const kind = attachmentKind(file.name)
-  if (!kind) return '仅支持 JPG、PNG、WebP、GIF、PDF、Word、Excel、TXT 和 CSV 文件'
-  if (String(file.name).length > 255) return '附件文件名不能超过 255 个字符'
-  const limit = kind === 'image' ? MAX_IMAGE_BYTES : MAX_FILE_BYTES
-  if (file.size > limit) {
-    return kind === 'image' ? '单张图片不能超过 10 MB' : '单个文件不能超过 20 MB'
-  }
-  return ''
-}
-
 function revokePreviewUrl(url) {
   if (url && typeof URL.revokeObjectURL === 'function') {
     URL.revokeObjectURL(url)
   }
 }
 
-function revokePendingAttachmentPreview(attachment) {
-  if (attachment?.previewUrl) {
-    revokePreviewUrl(attachment.previewUrl)
-    pendingPreviewUrls.delete(attachment.localId)
-  }
-}
-
 function clearPendingAttachments() {
-  for (const attachment of pendingAttachments.value) {
-    revokePendingAttachmentPreview(attachment)
-  }
   pendingAttachments.value = []
-  uploadingAttachments.value = 0
 }
 
 function attachmentFallbackContent(attachments) {
@@ -508,92 +320,155 @@ function attachmentFallbackContent(attachments) {
   return `${allImages ? '已发送图片' : '已发送文件'}：${names}`.slice(0, 2000)
 }
 
-function openAttachmentPicker() {
-  if (attachmentDisabled.value) return
-  fileInputRef.value?.click()
-}
-
-function handleAttachmentInputChange(event) {
-  const files = Array.from(event.target.files || [])
-  event.target.value = ''
-  if (!files.length || attachmentDisabled.value) return
-  const available = MAX_ATTACHMENTS_PER_MESSAGE - pendingAttachments.value.length
-  if (available <= 0) {
-    ElMessage.warning(`每条消息最多添加 ${MAX_ATTACHMENTS_PER_MESSAGE} 个附件`)
-    return
-  }
-  if (files.length > available) {
-    ElMessage.warning(`每条消息最多添加 ${MAX_ATTACHMENTS_PER_MESSAGE} 个附件，已忽略超出部分`)
-  }
-  for (const file of files.slice(0, available)) {
-    addPendingAttachment(file)
-  }
-}
-
-async function addPendingAttachment(file) {
-  const validation = attachmentValidationMessage(file)
-  if (validation) {
-    ElMessage.warning(validation)
-    return
-  }
-  if (pendingAttachments.value.length >= MAX_ATTACHMENTS_PER_MESSAGE) {
-    ElMessage.warning(`每条消息最多添加 ${MAX_ATTACHMENTS_PER_MESSAGE} 个附件`)
-    return
-  }
-
-  const localId = newClientMessageId()
-  const kind = attachmentKind(file.name)
-  const previewUrl =
-    kind === 'image' && typeof URL.createObjectURL === 'function'
-      ? URL.createObjectURL(file)
-      : ''
-  if (previewUrl) pendingPreviewUrls.set(localId, previewUrl)
-  const item = {
-    localId,
-    fileName: file.name,
-    sizeBytes: file.size,
-    kind,
-    mimeType: file.type || '',
-    uploadId: '',
-    uploading: true,
-    previewUrl,
-  }
-  pendingAttachments.value.push(item)
-  uploadingAttachments.value += 1
-
-  try {
-    const uploaded = await uploadAiConsultationAttachment(file)
-    const current = pendingAttachments.value.find(
-      (attachment) => attachment.localId === localId,
-    )
-    if (!current) return
-    current.uploadId = uploaded.uploadId
-    current.kind = uploaded.kind
-    current.fileName = uploaded.fileName
-    current.mimeType = uploaded.mimeType
-    current.sizeBytes = uploaded.sizeBytes
-    current.uploading = false
-  } catch {
-    const current = pendingAttachments.value.find(
-      (attachment) => attachment.localId === localId,
-    )
-    if (current) {
-      revokePendingAttachmentPreview(current)
-      pendingAttachments.value = pendingAttachments.value.filter(
-        (attachment) => attachment.localId !== localId,
-      )
-    }
-  } finally {
-    uploadingAttachments.value = Math.max(0, uploadingAttachments.value - 1)
-  }
-}
-
 function removePendingAttachment(attachment) {
-  if (sending.value || attachment?.uploading) return
-  revokePendingAttachmentPreview(attachment)
+  if (sending.value) return
   pendingAttachments.value = pendingAttachments.value.filter(
     (item) => item.localId !== attachment.localId,
   )
+}
+
+function attachmentSessionErrorMessage(error) {
+  const status = error?.apiStatus ?? error?.status ?? null
+  if (status === 404) return '问诊不存在，请重新进入后再试'
+  if (status === 410) return '二维码已过期，请重新生成'
+  if (status === 503) return '附件上传服务暂时不可用，请稍后重试'
+  return '生成二维码失败，请检查网络后重试'
+}
+
+function stopQrPolling() {
+  if (qrPollTimer) {
+    clearInterval(qrPollTimer)
+    qrPollTimer = null
+  }
+  qrPollInFlight = false
+}
+
+function addQrAttachments(items) {
+  const incoming = Array.isArray(items) ? items : []
+  let added = 0
+  let skippedForCapacity = false
+  for (const item of incoming) {
+    const uploadId = String(item?.uploadId ?? '')
+    if (!uploadId || qrProcessedUploadIds.has(uploadId)) continue
+    if (pendingAttachments.value.length >= MAX_ATTACHMENTS_PER_MESSAGE) {
+      qrProcessedUploadIds.add(uploadId)
+      skippedForCapacity = true
+      continue
+    }
+    if (
+      pendingAttachments.value.some(
+        (attachment) => attachment.uploadId === uploadId,
+      )
+    ) {
+      qrProcessedUploadIds.add(uploadId)
+      continue
+    }
+    qrProcessedUploadIds.add(uploadId)
+    pendingAttachments.value.push({
+      localId: `qr-${uploadId}`,
+      fileName: item.fileName,
+      sizeBytes: item.sizeBytes,
+      kind: item.kind,
+      mimeType: item.mimeType,
+      uploadId,
+      uploading: false,
+      previewUrl: '',
+      source: 'qr',
+    })
+    added += 1
+  }
+  if (skippedForCapacity) {
+    ElMessage.warning(`每条消息最多添加 ${MAX_ATTACHMENTS_PER_MESSAGE} 个附件`)
+  }
+  return added
+}
+
+async function refreshQrSession() {
+  if (!qrSession.value?.id || qrPollInFlight) return
+  const sessionId = qrSession.value.id
+  qrPollInFlight = true
+  try {
+    const data = await getAttachmentUploadSession(sessionId)
+    if (qrSession.value?.id !== sessionId) return
+    qrSession.value = data
+    addQrAttachments(data.attachments)
+  } catch (error) {
+    if (qrSession.value?.id !== sessionId) return
+    const status = error?.apiStatus ?? error?.status ?? null
+    if (status === 404 || status === 410) {
+      stopQrPolling()
+      qrError.value = '二维码已过期，请重新生成'
+      qrSession.value = null
+    }
+  } finally {
+    qrPollInFlight = false
+  }
+}
+
+async function createQrSession() {
+  stopQrPolling()
+  qrLoading.value = true
+  qrError.value = ''
+  qrSession.value = null
+  qrProcessedUploadIds.clear()
+  const requestId = ++qrCreateRequestId
+  try {
+    const created = await createAttachmentUploadSession({
+      consultationId: selected.value?.id ?? null,
+    })
+    if (requestId !== qrCreateRequestId) return
+    qrSession.value = created
+    await refreshQrSession()
+    if (requestId !== qrCreateRequestId) return
+    if (qrSession.value?.id === created.id) {
+      qrPollTimer = setInterval(refreshQrSession, 2000)
+    }
+  } catch (error) {
+    if (requestId !== qrCreateRequestId) return
+    qrError.value = attachmentSessionErrorMessage(error)
+  } finally {
+    if (requestId === qrCreateRequestId) qrLoading.value = false
+  }
+}
+
+async function regenerateQrSession() {
+  const previousId = qrSession.value?.id
+  stopQrPolling()
+  if (previousId) {
+    try {
+      await revokeAttachmentUploadSession(previousId)
+    } catch {
+      // 旧会话可能已经过期或被关闭，直接生成新会话即可。
+    }
+  }
+  await createQrSession()
+}
+
+function openQrUpload() {
+  if (attachmentDisabled.value) {
+    ElMessage.warning(`每条消息最多添加 ${MAX_ATTACHMENTS_PER_MESSAGE} 个附件`)
+    return
+  }
+  qrDialogVisible.value = true
+  createQrSession()
+}
+
+function closeQrUpload() {
+  cleanupQrSession()
+  qrDialogVisible.value = false
+}
+
+function cleanupQrSession() {
+  stopQrPolling()
+  const sessionId = qrSession.value?.id
+  qrSession.value = null
+  qrError.value = ''
+  qrLoading.value = false
+  qrProcessedUploadIds.clear()
+  qrCreateRequestId += 1
+  if (sessionId) {
+    revokeAttachmentUploadSession(sessionId).catch(() => {})
+  }
 }
 
 function messageAttachmentPreview(attachment) {
@@ -679,46 +554,6 @@ function messageAvatar(message) {
   return message.senderType === 'patient' ? '患' : 'AI'
 }
 
-function reportLookupPageSize() {
-  return REPORT_PAGE_SIZE
-}
-
-async function findPatientReport(consultationId) {
-  for (let page = 1; page <= MAX_REPORT_PAGES; page += 1) {
-    const data = await listPatientReports({
-      page,
-      pageSize: reportLookupPageSize(),
-    })
-    const items = Array.isArray(data?.items) ? data.items : []
-    const found = items.find(
-      (item) => Number(item.aiConsultationId) === Number(consultationId),
-    )
-    if (found) return found
-    const total = Number(data?.total ?? 0)
-    if (!items.length || page * reportLookupPageSize() >= total) break
-  }
-  return null
-}
-
-async function lookupReportStatus(consultationId) {
-  const requestId = ++reportRequestId
-  reportInfo.value = null
-  reportGenerationFailed.value = false
-  reportError.value = ''
-  reportLoading.value = true
-
-  try {
-    const found = await findPatientReport(consultationId)
-    if (requestId !== reportRequestId) return
-    reportInfo.value = normalizeReport(found)
-  } catch (error) {
-    if (requestId !== reportRequestId) return
-    reportError.value = patientConsultationErrorText(error, 'report')
-  } finally {
-    if (requestId === reportRequestId) reportLoading.value = false
-  }
-}
-
 async function loadAllMessages(consultationId) {
   let afterSequenceNo = 0
   let pages = 0
@@ -743,7 +578,7 @@ async function loadAllMessages(consultationId) {
 
 function clearSelectedSession() {
   selectionRequestId += 1
-  reportRequestId += 1
+  stopVoiceInput()
   selected.value = null
   messages.value = []
   messagesLoading.value = false
@@ -751,7 +586,6 @@ function clearSelectedSession() {
   messagesError.value = ''
   sendError.value = ''
   actionError.value = ''
-  clearReport()
   pendingClientId = ''
   pendingClientContent = ''
   pendingAttachmentKey = ''
@@ -776,7 +610,7 @@ async function syncConsultationQuery(id) {
 
 async function loadConsultation(id, { prime = null } = {}) {
   const requestId = ++selectionRequestId
-  reportRequestId += 1
+  stopVoiceInput()
   detailError.value = ''
   messagesError.value = ''
   sendError.value = ''
@@ -787,7 +621,6 @@ async function loadConsultation(id, { prime = null } = {}) {
   pendingClientContent = ''
   pendingAttachmentKey = ''
   revokeMessagePreviews()
-  clearReport()
 
   if (prime) selected.value = pickConsultation(prime)
   else selected.value = null
@@ -809,12 +642,6 @@ async function loadConsultation(id, { prime = null } = {}) {
       messagesError.value = patientConsultationErrorText(error, 'messages')
     }
 
-    if (
-      requestId === selectionRequestId &&
-      selected.value?.status === 'completed'
-    ) {
-      lookupReportStatus(id)
-    }
   } catch (error) {
     if (requestId !== selectionRequestId) return
     selected.value = null
@@ -832,46 +659,6 @@ async function selectConsultation(consultation) {
   sendError.value = ''
   await syncConsultationQuery(consultation.id)
   await loadConsultation(consultation.id, { prime: consultation })
-}
-
-async function handleSelectConsultation(consultation) {
-  if (!consultation?.id || isBusy.value || messagesLoading.value) return
-  await selectConsultation(consultation)
-}
-
-async function loadList() {
-  const requestId = ++listRequestId
-  listLoading.value = true
-  listError.value = ''
-
-  try {
-    const data = await listAiConsultations({
-      page: listPage.value,
-      pageSize: LIST_PAGE_SIZE,
-    })
-    if (requestId !== listRequestId) return
-
-    consultations.value = Array.isArray(data?.items) ? data.items : []
-    listTotal.value = Number(data?.total ?? 0)
-    if (Number.isFinite(Number(data?.page)) && Number(data.page) > 0) {
-      listPage.value = Number(data.page)
-    }
-    listLoaded.value = true
-  } catch (error) {
-    if (requestId !== listRequestId) return
-    consultations.value = []
-    listTotal.value = 0
-    listLoaded.value = true
-    listError.value = patientConsultationErrorText(error, 'list')
-  } finally {
-    if (requestId === listRequestId) listLoading.value = false
-  }
-}
-
-function handleListPageChange(nextPage) {
-  if (isBusy.value) return
-  listPage.value = nextPage
-  loadList()
 }
 
 function reloadSelected() {
@@ -894,8 +681,6 @@ async function createNewConsultation({
       title: 'AI 智能问诊',
       ...(content ? { chiefComplaint: content.slice(0, 2000) } : {}),
     })
-    listPage.value = 1
-    await loadList()
     await selectConsultation(created)
     if (sendAfterCreate && content) {
       draft.value = content
@@ -909,7 +694,9 @@ async function createNewConsultation({
 }
 
 async function sendCurrentMessage() {
-  if (isBusy.value || messagesLoading.value || hasUploadingAttachments.value) return
+  if (isBusy.value || messagesLoading.value || listening.value) {
+    return
+  }
   const content = draft.value.trim()
   const attachments = pendingAttachments.value
   if (!content && !attachments.length) return
@@ -934,8 +721,7 @@ async function submitMessage(content, attachments = []) {
   if (
     sending.value ||
     !selected.value ||
-    selectedStatus.value !== 'ongoing' ||
-    hasUploadingAttachments.value
+    selectedStatus.value !== 'ongoing'
   ) {
     return
   }
@@ -973,7 +759,6 @@ async function submitMessage(content, attachments = []) {
 
     selected.value = pickConsultation(response.consultation)
     appendMessages([response.patientMessage, response.replyMessage])
-    updateListItem(selected.value)
 
     pendingClientId = ''
     pendingClientContent = ''
@@ -982,7 +767,6 @@ async function submitMessage(content, attachments = []) {
     if (draft.value.trim() === content) draft.value = ''
 
     if (response.consultation?.status === 'completed') {
-      applyReport(response.report, response.reportGenerationFailed)
       announceCompletion(response, { automatic: true })
     }
 
@@ -997,7 +781,7 @@ async function submitMessage(content, attachments = []) {
 function announceCompletion(response, { automatic = false, early = false } = {}) {
   const endedText = early ? '问诊已提前结束' : '问诊已结束'
   if (response.reportGenerationFailed) {
-    ElMessage.warning(`${endedText}，但报告生成失败，请重试生成报告`)
+    ElMessage.warning(`${endedText}，但报告生成失败，请联系医护工作人员`)
   } else if (response.report) {
     ElMessage.success(
       automatic
@@ -1042,66 +826,12 @@ async function completeConsultation() {
     })
     if (selected.value?.id !== consultationId) return
     selected.value = pickConsultation(response)
-    updateListItem(selected.value)
-    applyReport(response.report, response.reportGenerationFailed)
     announceCompletion(response, { early: !ready })
   } catch (error) {
     actionError.value = patientConsultationErrorText(error, 'complete')
   } finally {
     ending.value = false
   }
-}
-
-async function retryReportGeneration() {
-  if (!canRetryReport.value || !selected.value) return
-  const consultationId = selected.value.id
-  confirming.value = true
-  actionError.value = ''
-
-  try {
-    await ElMessageBox.confirm(
-      '将再次调用后端的结束问诊接口，由后端按幂等逻辑重试报告生成。是否继续？',
-      '重试生成报告',
-      {
-        confirmButtonText: '重试',
-        cancelButtonText: '取消',
-        type: 'warning',
-      },
-    )
-  } catch {
-    confirming.value = false
-    return
-  }
-
-  confirming.value = false
-  if (selected.value?.id !== consultationId) return
-  ending.value = true
-
-  try {
-    const response = await completeAiConsultation(consultationId, {
-      allowIncomplete: allowIncompleteCompletion.value,
-    })
-    if (selected.value?.id !== consultationId) return
-    selected.value = pickConsultation(response)
-    updateListItem(selected.value)
-    applyReport(response.report, response.reportGenerationFailed)
-    if (response.reportGenerationFailed) {
-      ElMessage.warning('报告生成仍然失败，请稍后再试')
-    } else if (response.report) {
-      ElMessage.success('报告已生成，等待医生审核')
-    } else {
-      ElMessage.warning('后端未返回报告')
-    }
-  } catch (error) {
-    actionError.value = patientConsultationErrorText(error, 'report')
-  } finally {
-    ending.value = false
-  }
-}
-
-async function requeryReportStatus() {
-  if (!selected.value || selectedStatus.value !== 'completed' || reportLoading.value) return
-  await lookupReportStatus(selected.value.id)
 }
 
 async function cancelConsultation() {
@@ -1133,8 +863,6 @@ async function cancelConsultation() {
     const response = await cancelAiConsultation(consultationId)
     if (selected.value?.id !== consultationId) return
     selected.value = pickConsultation(response)
-    updateListItem(selected.value)
-    clearReport()
     ElMessage.success('问诊已取消，未生成报告')
   } catch (error) {
     actionError.value = patientConsultationErrorText(error, 'cancel')
@@ -1157,16 +885,114 @@ function handleQuickPrompt(prompt) {
   sendCurrentMessage()
 }
 
+const SPEECH_ERROR_MESSAGES = {
+  'not-allowed': '麦克风权限被拒绝，请在浏览器设置中允许后重试',
+  'service-not-allowed': '语音输入暂不可用，请使用文字输入',
+  'audio-capture': '未检测到麦克风，请检查设备后重试',
+  'no-speech': '没有识别到语音，请重新点击语音按钮',
+  network: '语音输入暂不可用，请使用文字输入',
+}
+
+function speechErrorMessage(code) {
+  if (SPEECH_ERROR_MESSAGES[code]) return SPEECH_ERROR_MESSAGES[code]
+  if (code === 'aborted') return ''
+  return '语音输入失败，请重试或使用文字输入'
+}
+
+function restoreCommittedVoiceText() {
+  const committed = [speechPrefix, speechFinalText.trim()].filter(Boolean).join(' ')
+  draft.value = committed
+}
+
+function startVoiceInput() {
+  if (voiceDisabled.value || recognition || !SpeechRecognitionCtor) return
+  speechPrefix = draft.value.trim()
+  speechFinalText = ''
+  const instance = new SpeechRecognitionCtor()
+  instance.lang = 'zh-CN'
+  instance.interimResults = true
+  instance.continuous = true
+  recognition = instance
+
+  instance.onstart = () => {
+    if (recognition !== instance) return
+    listening.value = true
+  }
+  instance.onresult = (event) => {
+    if (recognition !== instance) return
+    let finalText = ''
+    let interimText = ''
+    for (let index = event.resultIndex; index < event.results.length; index += 1) {
+      const transcript = event.results[index]?.[0]?.transcript ?? ''
+      if (event.results[index]?.isFinal) finalText += transcript
+      else interimText += transcript
+    }
+    if (finalText) speechFinalText += finalText
+    const spoken = `${speechFinalText}${interimText}`.trim()
+    if (spoken) {
+      draft.value = [speechPrefix, spoken].filter(Boolean).join(' ')
+    }
+  }
+  instance.onerror = (event) => {
+    if (recognition !== instance) return
+    listening.value = false
+    recognition = null
+    restoreCommittedVoiceText()
+    const message = speechErrorMessage(event?.error)
+    if (message) ElMessage.warning(message)
+    try {
+      instance.abort()
+    } catch {
+      // 浏览器已自行结束时忽略。
+    }
+  }
+  instance.onend = () => {
+    if (recognition !== instance) return
+    listening.value = false
+    recognition = null
+  }
+
+  try {
+    instance.start()
+  } catch {
+    recognition = null
+    listening.value = false
+    restoreCommittedVoiceText()
+    ElMessage.warning('无法启动语音输入，请使用文字输入')
+  }
+}
+
+function stopVoiceInput() {
+  const instance = recognition
+  if (!instance) {
+    listening.value = false
+    return
+  }
+  try {
+    instance.stop()
+  } catch {
+    try {
+      instance.abort()
+    } catch {
+      // 浏览器不支持停止时直接释放本次识别对象。
+    }
+  }
+  recognition = null
+  listening.value = false
+}
+
+function toggleVoiceInput() {
+  if (listening.value) {
+    stopVoiceInput()
+    return
+  }
+  startVoiceInput()
+}
+
 function resetPageData() {
-  listRequestId += 1
   selectionRequestId += 1
-  reportRequestId += 1
-  consultations.value = []
-  listPage.value = 1
-  listTotal.value = 0
-  listLoading.value = false
-  listLoaded.value = false
-  listError.value = ''
+  cleanupQrSession()
+  stopVoiceInput()
   selected.value = null
   messages.value = []
   messagesLoading.value = false
@@ -1186,7 +1012,6 @@ function resetPageData() {
   pendingAttachmentKey = ''
   revokeMessagePreviews()
   clearPendingAttachments()
-  clearReport()
 }
 
 watch(
@@ -1217,7 +1042,6 @@ watch(
   },
 )
 
-onMounted(loadList)
 onBeforeUnmount(resetPageData)
 </script>
 
@@ -1225,24 +1049,18 @@ onBeforeUnmount(resetPageData)
   <section class="consult-page mb-page">
     <PageHeader
       title="AI 智能问诊"
-      description="患者端真实 AI 问诊：多轮对话、历史记录、报告生成状态"
-    >
-      <template #actions>
-        <el-tag type="success" effect="plain" round>真实 API</el-tag>
-      </template>
-    </PageHeader>
+      description="请点击下方语音按钮描述症状，AI 助手会逐步询问相关情况"
+    />
 
     <div class="consult-layout">
       <section class="chat-panel mb-panel">
         <header class="chat-head">
           <div class="chat-head__main">
-            <h2 class="chat-title">{{ selected?.title || '问诊对话' }}</h2>
+            <h2 class="chat-title">{{ selected?.title || 'AI 智能问诊' }}</h2>
             <p v-if="selected" class="chat-subtitle">
-              {{ selected.consultationNo }} · 创建于 {{ formatDateTime(selected.createdAt) }}
+              问诊开始于 {{ formatDateTimeMinute(selected.startedAt || selected.createdAt) }}
             </p>
-            <p v-else class="chat-subtitle">
-              选择历史问诊，或直接输入症状新建问诊
-            </p>
+            <p v-else class="chat-subtitle">请输入症状开始问诊</p>
           </div>
 
           <div class="chat-head__actions">
@@ -1255,29 +1073,6 @@ onBeforeUnmount(resetPageData)
               @click="reloadSelected"
             >
               刷新
-            </el-button>
-            <el-button
-              v-if="isOngoing"
-              class="cancel-consult-btn"
-              size="small"
-              type="danger"
-              plain
-              :disabled="!canCancelConsultation"
-              :loading="cancelling"
-              @click="cancelConsultation"
-            >
-              取消问诊
-            </el-button>
-            <el-button
-              v-if="isOngoing"
-              class="end-consult-btn"
-              size="small"
-              type="primary"
-              :disabled="!canEndConsultation"
-              :loading="ending"
-              @click="completeConsultation"
-            >
-              结束问诊
             </el-button>
             <el-tag :type="consultStatusType" effect="plain" round>
               {{ consultStatus }}
@@ -1340,11 +1135,11 @@ onBeforeUnmount(resetPageData)
 
           <div v-else-if="!selected" class="welcome">
             <span class="welcome__icon">
-              <el-icon :size="26"><Cpu /></el-icon>
+              <el-icon :size="26"><Microphone /></el-icon>
             </span>
-            <h3 class="welcome__title">AI 多智能体辅助问诊</h3>
+            <h3 class="welcome__title">请输入您的症状</h3>
             <p class="welcome__desc">
-              选择左侧历史问诊继续交流，或直接描述症状创建新的真实问诊。
+              点击下方语音按钮，说出您的不适；也可以直接输入文字。
             </p>
             <div class="welcome__chips">
               <button
@@ -1368,11 +1163,11 @@ onBeforeUnmount(resetPageData)
             class="welcome"
           >
             <span class="welcome__icon">
-              <el-icon :size="26"><Cpu /></el-icon>
+              <el-icon :size="26"><Microphone /></el-icon>
             </span>
-            <h3 class="welcome__title">开始描述您的症状</h3>
+            <h3 class="welcome__title">请描述您的症状</h3>
             <p class="welcome__desc">
-              当前问诊已创建，发送消息后会由后端多智能体分析并返回回复。
+              点击下方语音按钮开始描述，发送后 AI 助手会继续询问。
             </p>
             <div class="welcome__chips">
               <button
@@ -1539,33 +1334,39 @@ onBeforeUnmount(resetPageData)
             </div>
           </div>
 
-          <div class="composer__row">
+          <div class="composer__tools">
             <el-button
               class="composer__attach"
-              circle
-              plain
-              aria-label="添加图片或文件"
+              text
+              aria-label="手机扫码上传附件"
               :disabled="attachmentDisabled"
-              @click="openAttachmentPicker"
+              @click="openQrUpload"
             >
               <el-icon><Paperclip /></el-icon>
+              手机扫码上传
             </el-button>
-            <input
-              ref="fileInputRef"
-              class="composer__file-input"
-              type="file"
-              multiple
-              :accept="ATTACHMENT_ACCEPT"
-              :disabled="attachmentDisabled"
-              @change="handleAttachmentInputChange"
-            />
+          </div>
+
+          <div class="composer__row">
             <div class="composer__field">
+              <button
+                type="button"
+                class="composer__voice-button"
+                :class="{ 'is-listening': listening }"
+                :disabled="voiceDisabled"
+                :aria-pressed="listening"
+                :aria-label="voiceButtonTitle"
+                :title="voiceButtonTitle"
+                @click="toggleVoiceInput"
+              >
+                <el-icon :size="18"><Microphone /></el-icon>
+              </button>
               <textarea
                 v-model="draft"
                 class="composer__input"
                 rows="2"
-                :disabled="composerDisabled"
-                placeholder="请描述症状，或添加图片/文件；当前模型不读取附件正文…"
+                :disabled="composerDisabled || listening"
+                placeholder="语音识别结果会显示在这里，也可以直接输入症状…"
                 @keydown.enter.exact.prevent="sendCurrentMessage"
               ></textarea>
               <el-button
@@ -1596,252 +1397,12 @@ onBeforeUnmount(resetPageData)
               问诊已取消，不能继续发送，也不会生成报告。
             </template>
             <template v-else-if="isCompleted">
-              问诊已结束，不能继续发送消息。请查看右侧报告状态。
+              问诊已结束，不能继续发送消息。
             </template>
             <template v-else>
-              支持文字、图片（10 MB 内）和文件（20 MB 内，最多 5 个）；当前文本模型不读取图片像素或文件正文，请用文字补充关键信息。
+              可点击输入框左侧语音按钮描述症状，也可以输入文字。检查单或图片请点击上方“手机扫码上传”（图片 10 MB 内、文件 20 MB 内，最多 5 个）；当前模型不读取附件正文，请用文字补充关键信息。
             </template>
           </p>
-        </footer>
-      </section>
-
-      <aside class="consult-side">
-        <section class="mb-panel side-card history-card">
-          <header class="side-card__head history-head">
-            <h2>我的问诊</h2>
-            <div class="history-head__actions">
-              <el-button
-                text
-                size="small"
-                :loading="listLoading"
-                :disabled="isBusy"
-                @click="loadList"
-              >
-                刷新
-              </el-button>
-              <el-button
-                class="new-consultation-btn"
-                size="small"
-                type="primary"
-                :loading="creating"
-                :disabled="isBusy || messagesLoading"
-                @click="createNewConsultation()"
-              >
-                新建问诊
-              </el-button>
-            </div>
-          </header>
-
-          <el-alert
-            v-if="listError"
-            class="list-error"
-            type="error"
-            :closable="false"
-            show-icon
-            :title="listError"
-          >
-            <el-button size="small" type="primary" plain @click="loadList">
-              重试
-            </el-button>
-          </el-alert>
-
-          <div v-loading="listLoading" class="consultation-list">
-            <button
-              v-for="item in consultations"
-              :key="item.id"
-              type="button"
-              class="consultation-item"
-              :class="{ 'consultation-item--active': selected?.id === item.id }"
-              :disabled="isBusy || messagesLoading"
-              @click="handleSelectConsultation(item)"
-            >
-              <span class="consultation-item__title">{{ item.title }}</span>
-              <span class="consultation-item__meta">
-                <el-tag
-                  :type="consultationStatusType(item.status)"
-                  size="small"
-                  effect="plain"
-                  round
-                >
-                  {{ consultationStatusLabel(item.status) }}
-                </el-tag>
-                <time>{{ formatDateTime(item.createdAt) }}</time>
-              </span>
-              <span class="consultation-item__no">{{ item.consultationNo }}</span>
-              <span v-if="item.chiefComplaint" class="consultation-item__topic">
-                {{ item.chiefComplaint }}
-              </span>
-            </button>
-
-            <el-empty
-              v-if="!listLoading && listLoaded && !listError && !consultations.length"
-              :image-size="56"
-              description="暂无问诊记录"
-            />
-          </div>
-
-          <div v-if="listLoaded && listTotal > LIST_PAGE_SIZE" class="history-pagination">
-            <el-pagination
-              v-model:current-page="listPage"
-              :page-size="LIST_PAGE_SIZE"
-              :total="listTotal"
-              layout="prev, pager, next"
-              size="small"
-              :disabled="listLoading || isBusy"
-              @current-change="handleListPageChange"
-            />
-          </div>
-        </section>
-
-        <section class="mb-panel side-card">
-          <header class="side-card__head">
-            <h2>当前问诊</h2>
-            <el-tag
-              v-if="selected"
-              :type="consultationStatusType(selectedStatus)"
-              size="small"
-              effect="plain"
-              round
-            >
-              {{ consultationStatusLabel(selectedStatus) }}
-            </el-tag>
-          </header>
-
-          <template v-if="selected">
-            <div class="side-rows">
-              <div class="side-row">
-                <span>问诊编号</span>
-                <strong>{{ selected.consultationNo }}</strong>
-              </div>
-              <div class="side-row">
-                <span>问诊标题</span>
-                <strong>{{ selected.title }}</strong>
-              </div>
-              <div class="side-row side-row--column">
-                <span>当前主诉</span>
-                <strong class="side-row__text">{{ activeTopic || '尚未填写' }}</strong>
-              </div>
-              <div class="side-row">
-                <span>风险等级</span>
-                <el-tag
-                  :type="riskLevelType(selected.riskLevel)"
-                  size="small"
-                  effect="plain"
-                  round
-                >
-                  {{ riskLevelLabel(selected.riskLevel) }}
-                </el-tag>
-              </div>
-              <div class="side-row">
-                <span>消息数量</span>
-                <strong>{{ visibleMessages.length }}</strong>
-              </div>
-              <div v-if="selected.endedAt" class="side-row">
-                <span>结束时间</span>
-                <strong>{{ formatDateTime(selected.endedAt) }}</strong>
-              </div>
-            </div>
-
-            <div class="health-block">
-              <h3>AI 主智能体</h3>
-              <div v-if="aiAgentNames.length" class="tag-row">
-                <el-tag
-                  v-for="name in aiAgentNames"
-                  :key="name"
-                  size="small"
-                  effect="plain"
-                  round
-                >
-                  {{ name }}
-                </el-tag>
-              </div>
-              <p v-else class="side-note">发送消息后将显示后端返回的 AI 主智能体信息。</p>
-            </div>
-          </template>
-          <p v-else class="side-note">请选择历史问诊或新建问诊。</p>
-
-          <div
-            v-if="selected && (isOngoing || (isCompleted && informationGaps.length))"
-            class="gap-panel"
-          >
-            <h3>{{ isCompleted ? '结束时信息缺口' : '结束前待补充' }}</h3>
-            <ul v-if="informationGaps.length" class="gap-list">
-              <li v-for="item in informationGaps" :key="item">{{ item }}</li>
-            </ul>
-            <p v-else-if="completionReady" class="side-note">
-              后端认为必要信息已完整，可以结束本次问诊。
-            </p>
-            <p v-else class="side-note">
-              AI 尚未确认全部必要信息。可以继续补充；提前结束会生成报告并保留信息缺口。
-            </p>
-          </div>
-
-          <div class="report-panel">
-            <div class="report-panel__head">
-              <h3>报告状态</h3>
-              <el-tag
-                v-if="reportState"
-                class="report-status"
-                :type="reportState.type"
-                size="small"
-                effect="plain"
-                round
-              >
-                {{ reportState.label }}
-              </el-tag>
-            </div>
-            <p v-if="reportState?.detail" class="report-panel__detail">
-              {{ reportState.detail }}
-            </p>
-            <p v-else class="report-panel__detail">选择问诊后展示后端报告状态。</p>
-
-            <div v-if="reportInfo" class="side-rows report-rows">
-              <div v-if="reportInfo.reportNo" class="side-row">
-                <span>报告编号</span>
-                <strong>{{ reportInfo.reportNo }}</strong>
-              </div>
-              <div v-if="reportInfo.publishedAt" class="side-row">
-                <span>发布时间</span>
-                <strong>{{ formatDateTime(reportInfo.publishedAt) }}</strong>
-              </div>
-            </div>
-
-            <el-alert
-              v-if="reportError"
-              class="report-error"
-              type="error"
-              :closable="false"
-              show-icon
-              :title="reportError"
-            />
-
-            <el-button
-              v-if="canRetryReport"
-              class="report-retry-btn"
-              size="small"
-              type="primary"
-              plain
-              :loading="ending"
-              @click="retryReportGeneration"
-            >
-              重试生成报告
-            </el-button>
-            <el-button
-              v-if="canRequeryReport"
-              class="report-query-btn"
-              size="small"
-              type="primary"
-              plain
-              :loading="reportLoading"
-              @click="requeryReportStatus"
-            >
-              重新查询报告状态
-            </el-button>
-
-            <p class="report-boundary">
-              本轮仅展示报告生成和审核状态，不展示完整报告正文，也不处理支付。
-            </p>
-          </div>
 
           <el-alert
             v-if="actionError"
@@ -1851,44 +1412,104 @@ onBeforeUnmount(resetPageData)
             show-icon
             :title="actionError"
           />
-        </section>
 
-        <section class="mb-panel side-card">
-          <header class="side-card__head">
-            <h2>患者信息</h2>
-          </header>
-          <div class="patient-head">
-            <span class="patient-avatar">{{ patientName.slice(0, 1) }}</span>
-            <div>
-              <p class="patient-name">{{ patientName }}</p>
-              <p class="patient-meta">后端 Token 患者身份</p>
-            </div>
+          <div v-if="isOngoing" class="composer__actions">
+            <el-button
+              class="cancel-consult-btn"
+              size="small"
+              type="danger"
+              plain
+              :disabled="!canCancelConsultation"
+              :loading="cancelling"
+              @click="cancelConsultation"
+            >
+              取消问诊
+            </el-button>
+            <el-button
+              class="end-consult-btn"
+              size="small"
+              type="primary"
+              :disabled="!canEndConsultation"
+              :loading="ending"
+              @click="completeConsultation"
+            >
+              结束问诊
+            </el-button>
           </div>
-          <div class="side-rows">
-            <div class="side-row">
-              <span>患者 ID</span>
-              <strong>{{ patientId ?? '—' }}</strong>
-            </div>
-            <div class="side-row">
-              <span>登录账号</span>
-              <strong>{{ patientAccount }}</strong>
-            </div>
-          </div>
-        </section>
+        </footer>
+      </section>
 
-        <section class="mb-panel side-card">
-          <header class="side-card__head">
-            <h2>问诊注意事项</h2>
-          </header>
-          <ul class="notice-list">
-            <li>患者身份由真实登录 Token 确定，本页不提交 patientId。</li>
-            <li>AI 建议仅作辅助参考，不能替代医生诊断。</li>
-            <li>出现胸痛、呼吸困难、意识异常等紧急情况，请立即就医或拨打 120。</li>
-            <li>完整报告正文和完整历史消息不会写入 localStorage。</li>
-          </ul>
-        </section>
-      </aside>
     </div>
+
+    <el-dialog
+      v-model="qrDialogVisible"
+      title="手机扫码上传附件"
+      width="430px"
+      :close-on-click-modal="false"
+      @close="cleanupQrSession"
+    >
+      <div class="qr-upload-dialog">
+        <div v-if="qrLoading" class="qr-upload-dialog__loading">
+          <span class="qr-upload-dialog__spinner"></span>
+          正在生成二维码…
+        </div>
+
+        <el-alert
+          v-else-if="qrError"
+          type="warning"
+          :closable="false"
+          show-icon
+          :title="qrError"
+        >
+          <el-button
+            size="small"
+            type="primary"
+            plain
+            @click="regenerateQrSession"
+          >
+            重新生成二维码
+          </el-button>
+        </el-alert>
+
+        <template v-else-if="qrSession">
+          <div class="qr-upload-dialog__code" v-html="qrSvg"></div>
+          <p class="qr-upload-dialog__title">请用手机扫码上传</p>
+          <p class="qr-upload-dialog__desc">
+            支持拍照、相册和文件选择，二维码有效至
+            {{ formatDateTimeMinute(qrSession.expiresAt) }}
+          </p>
+          <el-alert
+            v-if="qrLocalhostWarning"
+            class="qr-upload-dialog__warning"
+            type="warning"
+            :closable="false"
+            show-icon
+            title="当前终端通过 localhost 访问，手机无法扫码"
+            description="请使用局域网地址重新打开终端，或配置 VITE_PUBLIC_APP_URL。"
+          />
+          <p class="qr-upload-dialog__count">
+            已接收 {{ qrSession.attachments?.length ?? 0 }} /
+            {{ qrSession.maxFiles ?? MAX_ATTACHMENTS_PER_MESSAGE }} 个附件
+          </p>
+          <ul v-if="qrSession.attachments?.length" class="qr-upload-dialog__list">
+            <li
+              v-for="item in qrSession.attachments"
+              :key="item.uploadId"
+            >
+              <span>{{ item.fileName }}</span>
+              <small>{{ formatFileSize(item.sizeBytes) }}</small>
+            </li>
+          </ul>
+          <p class="qr-upload-dialog__hint">
+            上传完成后请点击“完成”，终端会自动把附件加入当前消息。
+          </p>
+        </template>
+      </div>
+
+      <template #footer>
+        <el-button @click="closeQrUpload">完成</el-button>
+      </template>
+    </el-dialog>
   </section>
 </template>
 
@@ -1898,15 +1519,18 @@ onBeforeUnmount(resetPageData)
 }
 
 .consult-layout {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) 310px;
-  gap: 16px;
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  max-width: 1400px;
   height: calc(100vh - 196px);
-  min-height: 620px;
+  min-height: 720px;
+  margin: 0 auto;
 }
 
 .chat-panel {
   display: flex;
+  flex: 1;
   flex-direction: column;
   min-height: 0;
   overflow: hidden;
@@ -2339,15 +1963,19 @@ onBeforeUnmount(resetPageData)
   opacity: 0.4;
 }
 
-.composer__file-input {
-  display: none;
+.composer__tools {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  margin-bottom: 6px;
 }
 
 .composer__attach {
   flex: none;
-  width: 36px;
-  height: 36px;
-  padding: 0;
+  height: 30px;
+  padding: 0 6px;
+  font-size: 12px;
+  color: var(--mb-text-secondary);
 }
 
 .composer__chips {
@@ -2361,6 +1989,66 @@ onBeforeUnmount(resetPageData)
 .composer__chips-label {
   font-size: 11px;
   color: var(--mb-text-muted);
+}
+
+.composer__voice-button {
+  position: absolute;
+  top: 50%;
+  left: 8px;
+  z-index: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 34px;
+  height: 34px;
+  padding: 0;
+  color: var(--mb-accent);
+  cursor: pointer;
+  background-color: var(--mb-accent-soft);
+  border: 1px solid var(--mb-accent);
+  border-radius: 50%;
+  transform: translateY(-50%);
+  transition:
+    color 0.16s ease,
+    background-color 0.16s ease,
+    box-shadow 0.16s ease;
+}
+
+.composer__voice-button:hover:not(:disabled),
+.composer__voice-button.is-listening {
+  color: var(--mb-accent-contrast);
+  background: linear-gradient(135deg, var(--mb-accent), var(--mb-accent-strong));
+}
+
+.composer__voice-button.is-listening {
+  animation: voice-pulse 1.2s ease-in-out infinite;
+}
+
+.composer__voice-button:disabled {
+  cursor: not-allowed;
+  opacity: 0.45;
+}
+
+.composer__actions {
+  display: flex;
+  gap: 8px;
+  justify-content: flex-end;
+  margin-top: 10px;
+}
+
+.action-error {
+  margin-top: 10px;
+}
+
+@keyframes voice-pulse {
+  0%,
+  100% {
+    box-shadow: 0 0 0 0 var(--mb-accent-soft);
+  }
+
+  50% {
+    box-shadow: 0 0 0 8px transparent;
+  }
 }
 
 .composer__row {
@@ -2388,7 +2076,7 @@ onBeforeUnmount(resetPageData)
 .composer__field .composer__input {
   width: 100%;
   min-height: 46px;
-  padding: 2px 44px 2px 0;
+  padding: 2px 44px 2px 44px;
   background-color: transparent;
   border: none;
   border-radius: 0;
@@ -2447,301 +2135,123 @@ onBeforeUnmount(resetPageData)
   color: var(--mb-text-muted);
 }
 
-.consult-side {
+.qr-upload-dialog {
   display: flex;
   flex-direction: column;
-  gap: 16px;
-  min-height: 0;
-  overflow-y: auto;
-}
-
-.side-card {
-  padding: 16px 18px;
-}
-
-.side-card__head {
-  display: flex;
-  gap: 8px;
   align-items: center;
-  justify-content: space-between;
-  margin-bottom: 12px;
+  text-align: center;
 }
 
-.side-card__head h2 {
-  margin: 0;
+.qr-upload-dialog__loading {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  align-items: center;
+  padding: 38px 0;
   font-size: 13px;
-  font-weight: 600;
-  color: var(--mb-text);
+  color: var(--mb-text-muted);
 }
 
-.history-head {
-  align-items: flex-start;
+.qr-upload-dialog__spinner {
+  width: 28px;
+  height: 28px;
+  border: 3px solid var(--mb-border);
+  border-top-color: var(--mb-accent);
+  border-radius: 50%;
+  animation: qr-spin 0.8s linear infinite;
 }
 
-.history-head__actions {
-  display: flex;
-  flex: none;
-  gap: 2px;
-  align-items: center;
-}
-
-.consultation-list {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  min-height: 48px;
-}
-
-.consultation-item {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  align-items: flex-start;
-  width: 100%;
-  padding: 9px 10px;
-  text-align: left;
-  cursor: pointer;
-  background-color: var(--mb-surface);
+.qr-upload-dialog__code {
+  width: 220px;
+  height: 220px;
+  padding: 10px;
+  margin: 4px auto 14px;
+  background-color: #fff;
   border: 1px solid var(--mb-border);
-  border-radius: var(--mb-radius-control);
-}
-
-.consultation-item:hover:not(:disabled) {
-  border-color: var(--mb-accent);
-}
-
-.consultation-item:disabled {
-  cursor: not-allowed;
-  opacity: 0.65;
-}
-
-.consultation-item--active {
-  background-color: var(--mb-accent-soft);
-  border-color: var(--mb-accent);
-}
-
-.consultation-item__title {
-  width: 100%;
-  overflow: hidden;
-  font-size: 12px;
-  font-weight: 600;
-  color: var(--mb-text);
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.consultation-item__meta {
-  display: flex;
-  gap: 6px;
-  align-items: center;
-  justify-content: space-between;
-  width: 100%;
-}
-
-.consultation-item__meta time {
-  font-size: 10px;
-  color: var(--mb-text-muted);
-}
-
-.consultation-item__no,
-.consultation-item__topic {
-  width: 100%;
-  overflow: hidden;
-  font-size: 10px;
-  color: var(--mb-text-muted);
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.consultation-item__topic {
-  color: var(--mb-text-secondary);
-}
-
-.history-pagination {
-  display: flex;
-  justify-content: center;
-  margin-top: 10px;
-}
-
-.list-error,
-.report-error,
-.action-error {
-  margin-bottom: 10px;
-}
-
-.patient-head {
-  display: flex;
-  gap: 10px;
-  align-items: center;
-  margin-bottom: 10px;
-}
-
-.patient-avatar {
-  display: inline-flex;
-  flex: none;
-  align-items: center;
-  justify-content: center;
-  width: 40px;
-  height: 40px;
-  font-size: 16px;
-  font-weight: 600;
-  color: var(--mb-accent-contrast);
-  background: linear-gradient(135deg, var(--mb-accent), var(--mb-accent-strong));
   border-radius: 12px;
 }
 
-.patient-name {
+.qr-upload-dialog__code :deep(svg) {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+.qr-upload-dialog__title {
   margin: 0;
-  font-size: 14px;
+  font-size: 16px;
   font-weight: 600;
   color: var(--mb-text);
 }
 
-.patient-meta {
-  margin: 3px 0 0;
-  font-size: 11px;
-  color: var(--mb-text-muted);
-}
-
-.side-rows {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-
-.side-row {
-  display: flex;
-  gap: 8px;
-  align-items: center;
-  justify-content: space-between;
+.qr-upload-dialog__desc {
+  margin: 8px 0 0;
   font-size: 12px;
-  color: var(--mb-text-muted);
+  line-height: 1.7;
+  color: var(--mb-text-secondary);
 }
 
-.side-row--column {
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 4px;
-}
-
-.side-row strong {
-  max-width: 100%;
-  font-weight: 500;
-  color: var(--mb-text);
-  text-align: right;
-  overflow-wrap: anywhere;
-}
-
-.side-row__text {
-  line-height: 1.6;
+.qr-upload-dialog__warning {
+  width: 100%;
+  margin-top: 12px;
   text-align: left;
 }
 
-.health-block {
-  margin-top: 12px;
-}
-
-.health-block h3 {
-  margin: 0 0 6px;
-  font-size: 12px;
-  font-weight: 500;
-  color: var(--mb-text-secondary);
-}
-
-.tag-row {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-}
-
-.side-note {
-  margin: 4px 0 0;
-  font-size: 11px;
-  line-height: 1.6;
-  color: var(--mb-text-muted);
-}
-
-.gap-panel {
-  padding-top: 12px;
-  margin-top: 14px;
-  border-top: 1px solid var(--mb-border);
-}
-
-.gap-panel h3 {
-  margin: 0 0 6px;
+.qr-upload-dialog__count {
+  margin: 14px 0 0;
   font-size: 12px;
   font-weight: 600;
-  color: var(--mb-text-secondary);
+  color: var(--mb-accent);
 }
 
-.gap-list {
-  padding-left: 16px;
-  margin: 0;
-  font-size: 11px;
-  line-height: 1.7;
-  color: var(--mb-text-secondary);
-  list-style: disc;
-}
-
-.report-panel {
-  padding-top: 12px;
-  margin-top: 14px;
-  border-top: 1px solid var(--mb-border);
-}
-
-.report-panel__head {
-  display: flex;
-  gap: 8px;
-  align-items: center;
-  justify-content: space-between;
-}
-
-.report-panel__head h3 {
-  margin: 0;
-  font-size: 12px;
-  font-weight: 600;
-  color: var(--mb-text-secondary);
-}
-
-.report-panel__detail {
-  margin: 7px 0 0;
-  font-size: 11px;
-  line-height: 1.7;
-  color: var(--mb-text-muted);
-}
-
-.report-rows {
-  margin-top: 8px;
-}
-
-.report-retry-btn,
-.report-query-btn {
+.qr-upload-dialog__list {
   width: 100%;
-  margin-top: 10px;
+  max-height: 150px;
+  padding: 0;
+  margin: 10px 0 0;
+  overflow-y: auto;
+  text-align: left;
+  list-style: none;
 }
 
-.report-boundary {
-  margin: 10px 0 0;
-  font-size: 10px;
+.qr-upload-dialog__list li {
+  display: flex;
+  gap: 12px;
+  justify-content: space-between;
+  padding: 8px 10px;
+  margin-bottom: 6px;
+  font-size: 12px;
+  color: var(--mb-text-secondary);
+  background-color: var(--mb-surface-muted);
+  border-radius: 8px;
+}
+
+.qr-upload-dialog__list li span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.qr-upload-dialog__list li small {
+  flex: none;
+  color: var(--mb-text-muted);
+}
+
+.qr-upload-dialog__hint {
+  margin: 12px 0 0;
+  font-size: 11px;
   line-height: 1.6;
   color: var(--mb-text-muted);
 }
 
-.notice-list {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  margin: 0;
-  padding-left: 16px;
-  font-size: 11px;
-  line-height: 1.7;
-  color: var(--mb-text-secondary);
-  list-style: disc;
+@keyframes qr-spin {
+  to {
+    transform: rotate(360deg);
+  }
 }
 
 @media (max-width: 1200px) {
   .consult-layout {
-    grid-template-columns: minmax(0, 1fr);
     height: auto;
     min-height: 0;
   }
@@ -2749,19 +2259,9 @@ onBeforeUnmount(resetPageData)
   .chat-panel {
     min-height: 640px;
   }
-
-  .consult-side {
-    display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    overflow: visible;
-  }
 }
 
 @media (max-width: 720px) {
-  .consult-side {
-    grid-template-columns: minmax(0, 1fr);
-  }
-
   .msg__main {
     max-width: 84%;
   }

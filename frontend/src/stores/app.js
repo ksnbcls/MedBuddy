@@ -2,7 +2,6 @@ import { ref } from 'vue'
 import { defineStore } from 'pinia'
 
 export const THEME_STORAGE_KEY = 'medbuddy:theme'
-export const SIDEBAR_STORAGE_KEY = 'medbuddy:sidebar-collapsed'
 
 const THEMES = ['dark', 'light']
 const DEFAULT_THEME = 'dark'
@@ -45,17 +44,10 @@ export function applyTheme(theme) {
   root.classList.toggle('dark', theme === 'dark')
 }
 
-function readStoredSidebar() {
-  try {
-    return resolveStorage()?.getItem(SIDEBAR_STORAGE_KEY) === '1'
-  } catch {
-    return false
-  }
-}
-
 export const useAppStore = defineStore('app', () => {
   const theme = ref(readStoredTheme())
-  const sidebarCollapsed = ref(readStoredSidebar())
+  // 左侧导航每次进入默认展开，避免旧的本地收起状态让新增入口不可见。
+  const sidebarCollapsed = ref(false)
 
   function initTheme() {
     applyTheme(theme.value)
@@ -81,11 +73,6 @@ export const useAppStore = defineStore('app', () => {
 
   function setSidebarCollapsed(collapsed) {
     sidebarCollapsed.value = Boolean(collapsed)
-    try {
-      resolveStorage()?.setItem(SIDEBAR_STORAGE_KEY, sidebarCollapsed.value ? '1' : '0')
-    } catch {
-      // localStorage 不可用时仅本次会话生效
-    }
   }
 
   return {

@@ -52,7 +52,7 @@ describe('医生端报告审核（AI 任务流程）', () => {
     const { wrapper, pinia } = mountView()
     const reportsStore = useReportsStore(pinia)
     const selected = createAiReport(reportsStore, '已选择医生的审核报告')
-    const unselected = createAiReport(reportsStore, '患者尚未选择医生的报告')
+    createAiReport(reportsStore, '患者尚未选择医生的报告')
     reportsStore.requestReviewer(selected.reportId, 'D01')
     await flushPromises()
 

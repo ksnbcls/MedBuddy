@@ -53,6 +53,11 @@ class Settings(BaseSettings):
     llm_timeout_seconds: float = Field(default=60.0, gt=0, le=600)
 
     file_storage_dir: Path = Field(default=BACKEND_DIR / "storage")
+    attachment_upload_session_ttl_seconds: int = Field(
+        default=300,
+        ge=60,
+        le=1800,
+    )
 
     @property
     def database_url(self) -> URL:

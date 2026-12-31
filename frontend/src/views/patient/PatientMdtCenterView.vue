@@ -20,6 +20,9 @@ const mdtStore = useMdtStore()
 const reportsStore = useReportsStore()
 const billingStore = useBillingStore()
 const router = useRouter()
+const props = defineProps({
+  embedded: { type: Boolean, default: false },
+})
 const patientId = computed(() => authStore.user?.patientId)
 
 const reportStatusLabels = {
@@ -195,7 +198,11 @@ function joinRoom(consultation) {
 
 <template>
   <section class="patient-mdt mb-page">
-    <PageHeader title="会诊中心" description="查看会诊邀请、待参加会诊与历史会诊记录">
+    <PageHeader
+      v-if="!props.embedded"
+      title="会诊中心"
+      description="查看会诊邀请、待参加会诊与历史会诊记录"
+    >
       <template #actions>
         <el-tag type="warning" effect="plain" round>演示数据</el-tag>
       </template>
@@ -577,6 +584,10 @@ function joinRoom(consultation) {
   display: flex;
   flex-wrap: wrap;
   gap: 6px;
+  justify-content: flex-start;
+  align-self: flex-start;
+  width: 100%;
+  margin: 0;
   padding: 5px;
   background-color: var(--mb-surface);
   border: 1px solid var(--mb-border);

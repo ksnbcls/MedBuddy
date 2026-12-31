@@ -154,7 +154,7 @@ describe('患者端 MDT 会诊室', () => {
 
     expect(store.getTask('MDT-20261207-01').participation).toBe('accepted')
     expect(store.getTask('MDT-20261207-01').taskStatus).toBe('in_progress')
-    expect(pushSpy).toHaveBeenCalledWith('/mdt-center')
+    expect(pushSpy).toHaveBeenCalledWith('/my-treatment?tab=mdt')
     pushSpy.mockRestore()
   })
 

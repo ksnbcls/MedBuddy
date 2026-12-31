@@ -4,7 +4,7 @@ import router from '../router'
 import { ROLE_DEFINITIONS, roleMenus } from '../config/roleMenus'
 
 const doctorTitles = ['工作台', '患者管理', 'AI 辅助会诊', '报告审核', '会诊记录', '个人中心']
-const patientPaths = ['/home', '/consultation', '/mdt-center', '/my-cases', '/reports', '/my-doctors', '/profile']
+const patientPaths = ['/home', '/consultation', '/my-treatment', '/reports', '/my-doctors', '/profile']
 const adminPaths = ['/admin', '/orders', '/users', '/experts-admin', '/permissions', '/audit-logs', '/settings']
 
 describe('roleMenus 配置', () => {
@@ -51,7 +51,7 @@ describe('roleMenus 配置', () => {
   })
 
   it('患者端与管理员端菜单为规划项', () => {
-    expect(roleMenus.patient).toHaveLength(7)
+    expect(roleMenus.patient).toHaveLength(6)
     expect(roleMenus.patient.map((item) => item.path)).toEqual(patientPaths)
 
     expect(roleMenus.admin).toHaveLength(7)

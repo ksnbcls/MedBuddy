@@ -56,8 +56,10 @@ describe('患者端首页', () => {
 
     const hrefs = wrapper.findAll('a').map((item) => item.attributes('href'))
     expect(hrefs).toContain('/consultation')
-    expect(hrefs).toContain('/my-cases')
+    expect(hrefs).toContain('/my-treatment')
     expect(hrefs).toContain('/reports')
+    expect(hrefs).not.toContain('/my-cases')
+    expect(hrefs).not.toContain('/my-treatment?tab=cases')
   })
 
   it('展示慢性疾病、过敏史与基础健康指标', async () => {

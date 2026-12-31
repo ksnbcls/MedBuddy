@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest'
 import {
   agentDisplayName,
   consultationStatusLabel,
+  formatDateTimeMinute,
   formatMessageTime,
   messageSenderLabel,
   patientConsultationErrorText,
@@ -21,6 +22,12 @@ describe('患者问诊展示与错误映射', () => {
   it('消息时间只展示后端时间的时分', () => {
     expect(formatMessageTime('2026-03-01T09:01:00')).toBe('09:01')
     expect(formatMessageTime('2026-03-01 09:01:00')).toBe('09:01')
+  })
+
+  it('问诊开始时间展示到分钟', () => {
+    expect(formatDateTimeMinute('2026-03-01T09:01:59')).toBe('2026-03-01 09:01')
+    expect(formatDateTimeMinute('2026-03-01 09:01:59')).toBe('2026-03-01 09:01')
+    expect(formatDateTimeMinute(null)).toBe('—')
   })
 
   it('患者端只标记后端公开的消息发送者', () => {

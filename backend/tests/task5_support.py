@@ -173,7 +173,7 @@ class StubFlow:
                 sequence_no=sequence_no,
                 sender_type=MessageSenderType.patient,
                 agent_name=None,
-                content_type=MessageContentType.text,
+                content_type=patient_message.content_type,
                 content=patient_message.content,
                 created_at=datetime.now(UTC),
             )

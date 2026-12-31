@@ -5,7 +5,6 @@ import ElementPlus from 'element-plus'
 import * as ElementPlusIconsVue from '@element-plus/icons-vue'
 
 import PatientHomeView from '../views/patient/PatientHomeView.vue'
-import PatientCasesView from '../views/patient/PatientCasesView.vue'
 import PatientReportsView from '../views/patient/PatientReportsView.vue'
 import PatientProfileView from '../views/patient/PatientProfileView.vue'
 import router from '../router'
@@ -50,16 +49,6 @@ describe('新注册患者的数据隔离', () => {
     expect(wrapper.text()).toContain('暂无就诊记录')
     expect(wrapper.text()).toContain('暂无复诊安排')
     expect(wrapper.findAll('.pending-item')).toHaveLength(0)
-  })
-
-  it('新患者病例页显示零统计与空状态', async () => {
-    const wrapper = mountView(PatientCasesView)
-    await flushPromises()
-
-    expect(wrapper.findAll('.case-card')).toHaveLength(0)
-    expect(wrapper.text()).toContain('暂无病例记录')
-    expect(wrapper.text()).toContain('病例总数')
-    expect(authStore.currentPatientProfile.id).not.toBe('P20260001')
   })
 
   it('新患者报告页显示零统计与空状态', async () => {

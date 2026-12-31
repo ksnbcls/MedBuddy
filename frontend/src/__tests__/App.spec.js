@@ -6,7 +6,7 @@ import * as ElementPlusIconsVue from '@element-plus/icons-vue'
 
 import App from '../App.vue'
 import router from '../router'
-import { SIDEBAR_STORAGE_KEY, THEME_STORAGE_KEY, useAppStore } from '../stores/app'
+import { THEME_STORAGE_KEY, useAppStore } from '../stores/app'
 import { useAuthStore } from '../stores/auth'
 
 if (typeof window !== 'undefined') {
@@ -70,8 +70,8 @@ describe('App', () => {
 
   it('renders role-specific menus from the authenticated user', async () => {
     const patient = await mountApp('patient')
-    expect(patient.wrapper.findAll('.el-menu-item')).toHaveLength(7)
-    expect(patient.wrapper.text()).toContain('我的病例')
+    expect(patient.wrapper.findAll('.el-menu-item')).toHaveLength(6)
+    expect(patient.wrapper.text()).toContain('我的诊疗')
     patient.wrapper.unmount()
 
     const admin = await mountApp('admin')
@@ -140,16 +140,18 @@ describe('App', () => {
     expect(document.documentElement.dataset.theme).toBe('light')
   })
 
-  it('remembers the collapsed sidebar state', async () => {
+  it('左侧导航默认展开，不恢复旧的收起状态', async () => {
+    window.localStorage.setItem('medbuddy:sidebar-collapsed', '1')
     const { pinia } = await mountApp('doctor')
     const appStore = useAppStore(pinia)
 
+    expect(appStore.sidebarCollapsed).toBe(false)
     appStore.setSidebarCollapsed(true)
-    expect(window.localStorage.getItem(SIDEBAR_STORAGE_KEY)).toBe('1')
+    expect(appStore.sidebarCollapsed).toBe(true)
 
     const freshPinia = createPinia()
     setActivePinia(freshPinia)
-    expect(useAppStore(freshPinia).sidebarCollapsed).toBe(true)
+    expect(useAppStore(freshPinia).sidebarCollapsed).toBe(false)
   })
 
   it('restores the authenticated session after a simulated refresh', async () => {

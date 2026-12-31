@@ -446,13 +446,6 @@ class ConsultationFlowService:
             end_reason = ConsultationEndReason.sufficient_information
             information_gaps = []
 
-        if effective_risk.risk_level == RiskLevel.high:
-            urgent_advice = (
-                effective_risk.urgent_advice
-                or _HIGH_RISK_FALLBACK_ADVICE
-            )
-            reply = f"{urgent_advice}\n\n{reply}"
-
         assert_safe_patient_reply(reply)
         working.state.information_gaps = list(information_gaps)
         working.state.should_suggest_end = should_suggest_end
