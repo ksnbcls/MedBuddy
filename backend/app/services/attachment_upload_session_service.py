@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import secrets
-from datetime import UTC, datetime, timedelta
+from datetime import datetime, timedelta
 from typing import Any
 from uuid import UUID
 
@@ -62,10 +62,10 @@ class AttachmentUploadSessionConsultationError(AttachmentUploadSessionError):
     status_code = 404
 
 
-def _utc_now() -> datetime:
-    """Return a naive UTC timestamp matching the project's DATETIME fields."""
+def _local_now() -> datetime:
+    """Return a naive local timestamp matching the project's DATETIME fields."""
 
-    return datetime.now(UTC).replace(tzinfo=None)
+    return datetime.now().replace(tzinfo=None)
 
 
 def _token_hash(token: str) -> str:
@@ -104,7 +104,7 @@ class AttachmentUploadSessionService:
         *,
         consultation_id: int | None = None,
     ) -> AttachmentUploadSessionCreated:
-        now = _utc_now()
+        now = _local_now()
         if consultation_id is not None:
             exists = self._session.execute(
                 text(
@@ -186,7 +186,7 @@ class AttachmentUploadSessionService:
             raise AttachmentUploadSessionNotFoundError(
                 "attachment upload session was not found"
             )
-        self._ensure_active(row, _utc_now())
+        self._ensure_active(row, _local_now())
         return self._session_info(row)
 
     def get_public(self, token: str) -> PublicAttachmentUploadSessionInfo:
@@ -198,7 +198,7 @@ class AttachmentUploadSessionService:
             raise AttachmentUploadSessionNotFoundError(
                 "attachment upload session was not found"
             )
-        self._ensure_active(row, _utc_now())
+        self._ensure_active(row, _local_now())
         items = self._session_items(int(row["id"]))
         return PublicAttachmentUploadSessionInfo(
             expires_at=row["expires_at"],
@@ -233,7 +233,7 @@ class AttachmentUploadSessionService:
                 ),
                 {
                     "revoked": _SESSION_STATUS_REVOKED,
-                    "now": _utc_now(),
+                    "now": _local_now(),
                     "session_id": session_id,
                 },
             )
@@ -247,7 +247,7 @@ class AttachmentUploadSessionService:
         content_type: str | None,
         data: bytes,
     ) -> AIConsultationAttachmentUploadResponse:
-        now = _utc_now()
+        now = _local_now()
         row = self._session.execute(
             text(f"{_SESSION_SELECT} WHERE token_hash = :token_hash FOR UPDATE"),
             {"token_hash": _token_hash(token)},

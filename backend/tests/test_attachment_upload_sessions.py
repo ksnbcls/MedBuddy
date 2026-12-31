@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import base64
 import shutil
-from datetime import UTC, datetime, timedelta
+from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Annotated
 from uuid import uuid4
@@ -278,9 +278,9 @@ def test_qr_session_limits_expiry_and_unknown_tokens(
                 "WHERE id = :session_id"
             ),
             {
-                "expired": datetime.now(UTC).replace(tzinfo=None)
+                "expired": datetime.now()
                 - timedelta(minutes=5),
-                "created": datetime.now(UTC).replace(tzinfo=None)
+                "created": datetime.now()
                 - timedelta(minutes=10),
                 "session_id": session_id,
             },
