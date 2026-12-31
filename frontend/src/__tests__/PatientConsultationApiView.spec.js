@@ -148,7 +148,7 @@ function qrSession(overrides = {}) {
 }
 
 function qrSessionInfo(overrides = {}) {
-  return {
+  const info = {
     ...qrSession(),
     consultationId: 101,
     attachments: [],
@@ -158,6 +158,8 @@ function qrSessionInfo(overrides = {}) {
     maxFileBytes: 20 * 1024 * 1024,
     ...overrides,
   }
+  delete info.token
+  return info
 }
 
 function completedResponse(overrides = {}) {
@@ -622,7 +624,7 @@ describe('患者端 AI 问诊真实 API', () => {
       consultationId: 101,
     })
     expect(
-      wrapper.find('.qr-upload-dialog__code svg').exists(),
+      wrapper.find('.qr-upload-dialog__code svg path').exists(),
     ).toBe(true)
     expect(wrapper.find('.composer__file-input').exists()).toBe(false)
     expect(wrapper.find('.composer__attachment').text()).toContain('report.pdf')

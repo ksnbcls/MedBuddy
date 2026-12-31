@@ -386,11 +386,12 @@ function addQrAttachments(items) {
 async function refreshQrSession() {
   if (!qrSession.value?.id || qrPollInFlight) return
   const sessionId = qrSession.value.id
+  const token = qrSession.value.token
   qrPollInFlight = true
   try {
     const data = await getAttachmentUploadSession(sessionId)
     if (qrSession.value?.id !== sessionId) return
-    qrSession.value = data
+    qrSession.value = { ...data, token: qrSession.value.token || token }
     addQrAttachments(data.attachments)
   } catch (error) {
     if (qrSession.value?.id !== sessionId) return
