@@ -8,7 +8,7 @@ from typing import Any
 from uuid import uuid4
 
 from pydantic import ValidationError as PydanticValidationError
-from sqlalchemy import func, select, text
+from sqlalchemy import and_, func, or_, select, text
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlalchemy.orm import Session
 
@@ -17,8 +17,13 @@ from app.ai.context import RunContext
 from app.ai.llm import LLMError
 from app.ai.medical_safety import UnsafeMedicalClaimError
 from app.models.consultation import AIConsultation
+from app.models.mdt import MdtConsultation
 from app.models.report import MedicalReport
-from app.schemas.enums import ReportReviewStatus, ReportType, RiskLevel
+from app.schemas.enums import (
+    ReportReviewStatus,
+    ReportType,
+    RiskLevel,
+)
 from app.schemas.report import (
     MedicalReportDetail,
     MedicalReportListItem,
@@ -40,11 +45,13 @@ from app.services.medical_report_errors import (
 )
 
 _REPORT_TYPE_AI = 1
+_REPORT_TYPE_MDT = 2
 _CONSULTATION_STATUS_COMPLETED = 1
 _REVIEW_STATUS_PENDING = 0
 _REVIEW_STATUS_APPROVED = 1
 _PAYMENT_STATUS_PAID = 1
 _AI_PRICE_SOURCE = 1
+_MDT_PRICE_SOURCE = 2
 _REPORT_TITLE_PREFIX = "AI 问诊报告 · "
 _REPORT_TITLE_MAX_LENGTH = 200
 _REVIEW_STATUS_FROM_INT = {
@@ -152,23 +159,31 @@ class MedicalReportService:
         page: int,
         page_size: int,
     ) -> MedicalReportListResponse:
-        """Return only the current patient's AI reports."""
+        """Return the patient's AI reports and published MDT reports."""
 
-        filters = (
-            MedicalReport.patient_id == patient_id,
-            MedicalReport.report_type == _REPORT_TYPE_AI,
+        filters = or_(
+            and_(
+                MedicalReport.patient_id == patient_id,
+                MedicalReport.report_type == _REPORT_TYPE_AI,
+            ),
+            and_(
+                MedicalReport.patient_id == patient_id,
+                MedicalReport.report_type == _REPORT_TYPE_MDT,
+                MedicalReport.review_status == _REVIEW_STATUS_APPROVED,
+                MedicalReport.published_at.is_not(None),
+            ),
         )
         total = int(
             self._session.scalar(
                 select(func.count())
                 .select_from(MedicalReport)
-                .where(*filters)
+                .where(filters)
             )
             or 0
         )
         reports = self._session.scalars(
             select(MedicalReport)
-            .where(*filters)
+            .where(filters)
             .order_by(
                 MedicalReport.created_at.desc(),
                 MedicalReport.id.desc(),
@@ -188,16 +203,23 @@ class MedicalReportService:
         patient_id: int,
         report_id: int,
     ) -> MedicalReportDetail:
-        """Return one owned AI report; never expose another patient's report."""
+        """Return one owned AI or published MDT report."""
 
         report = self._session.get(MedicalReport, report_id)
-        if (
-            report is None
-            or report.patient_id != patient_id
-            or report.report_type != _REPORT_TYPE_AI
-        ):
+        if report is None or report.patient_id != patient_id:
             raise MedicalReportNotFoundError("medical report was not found")
-        return self._to_detail(report)
+        if report.report_type == _REPORT_TYPE_AI:
+            return self._to_detail(report)
+        if report.report_type == _REPORT_TYPE_MDT:
+            if (
+                report.review_status != _REVIEW_STATUS_APPROVED
+                or report.published_at is None
+            ):
+                raise MedicalReportNotFoundError(
+                    "medical report was not found"
+                )
+            return self._to_detail(report)
+        raise MedicalReportNotFoundError("medical report was not found")
 
     def _owned_consultation(
         self,
@@ -270,33 +292,63 @@ class MedicalReportService:
 
     def _to_list_item(self, report: MedicalReport) -> MedicalReportListItem:
         review_status = _REVIEW_STATUS_FROM_INT.get(report.review_status)
-        if review_status is None or report.ai_consultation_id is None:
+        if review_status is None:
             raise MedicalReportStateError(
                 "medical report state is invalid"
             )
-        if report.report_type != _REPORT_TYPE_AI:
-            raise MedicalReportStateError(
-                "medical report state is invalid"
+        if report.report_type == _REPORT_TYPE_AI:
+            if report.ai_consultation_id is None:
+                raise MedicalReportStateError(
+                    "medical report state is invalid"
+                )
+            content_available = False
+            if (
+                report.review_status == _REVIEW_STATUS_APPROVED
+                and report.published_at is not None
+            ):
+                content_available = self._has_paid_ai_order(report.id)
+            return MedicalReportListItem(
+                id=report.id,
+                report_no=report.report_no,
+                report_type=ReportType.ai_consultation,
+                ai_consultation_id=report.ai_consultation_id,
+                mdt_consultation_id=None,
+                title=report.title,
+                review_status=review_status,
+                content_available=content_available,
+                created_at=report.created_at,
+                updated_at=report.updated_at,
             )
-
-        content_available = False
-        if (
-            report.review_status == _REVIEW_STATUS_APPROVED
-            and report.published_at is not None
-        ):
-            content_available = self._has_paid_ai_order(report.id)
-
-        return MedicalReportListItem(
-            id=report.id,
-            report_no=report.report_no,
-            report_type=ReportType.ai_consultation,
-            ai_consultation_id=report.ai_consultation_id,
-            title=report.title,
-            review_status=review_status,
-            content_available=content_available,
-            created_at=report.created_at,
-            updated_at=report.updated_at,
-        )
+        if report.report_type == _REPORT_TYPE_MDT:
+            if report.mdt_consultation_id is None:
+                raise MedicalReportStateError(
+                    "medical report state is invalid"
+                )
+            consultation = self._session.get(
+                MdtConsultation, report.mdt_consultation_id
+            )
+            if consultation is None:
+                raise MedicalReportStateError(
+                    "MDT consultation for medical report is missing"
+                )
+            content_available = (
+                report.review_status == _REVIEW_STATUS_APPROVED
+                and report.published_at is not None
+                and self._mdt_content_available(consultation)
+            )
+            return MedicalReportListItem(
+                id=report.id,
+                report_no=report.report_no,
+                report_type=ReportType.mdt_consultation,
+                ai_consultation_id=None,
+                mdt_consultation_id=report.mdt_consultation_id,
+                title=report.title,
+                review_status=review_status,
+                content_available=content_available,
+                created_at=report.created_at,
+                updated_at=report.updated_at,
+            )
+        raise MedicalReportStateError("medical report state is invalid")
 
     def _to_detail(self, report: MedicalReport) -> MedicalReportDetail:
         item = self._to_list_item(report)
@@ -330,6 +382,33 @@ class MedicalReportService:
                 },
             ).first()
         )
+
+    def _has_paid_mdt_fee(self, consultation_id: int) -> bool:
+        return bool(
+            self._session.execute(
+                text(
+                    "SELECT 1 FROM payment_order "
+                    "WHERE mdt_consultation_id = :consultation_id "
+                    "AND status = :paid_status "
+                    "AND price_source = :mdt_price_source "
+                    "LIMIT 1"
+                ),
+                {
+                    "consultation_id": consultation_id,
+                    "paid_status": _PAYMENT_STATUS_PAID,
+                    "mdt_price_source": _MDT_PRICE_SOURCE,
+                },
+            ).first()
+        )
+
+    def _mdt_content_available(self, consultation: MdtConsultation) -> bool:
+        if consultation.fee_type == 0:
+            return True
+        if consultation.fee_type != 1:
+            raise MedicalReportStateError(
+                "MDT consultation fee type is invalid"
+            )
+        return self._has_paid_mdt_fee(consultation.id)
 
 
 def parse_report_content(raw_content: Any) -> ReportContent:

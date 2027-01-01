@@ -3,12 +3,21 @@
 from __future__ import annotations
 
 from datetime import date, datetime
+from decimal import Decimal
 
 from pydantic import Field, field_validator
 
 from app.schemas.ai_consultation import ConsultationMessage
 from app.schemas.base import CamelModel
-from app.schemas.enums import ConsultationStatus, ReportReviewStatus, ReportType, RiskLevel
+from app.schemas.enums import (
+    ConsultationStatus,
+    MdtCollaborationStatus,
+    MdtConsultationStatus,
+    MdtFeeType,
+    ReportReviewStatus,
+    ReportType,
+    RiskLevel,
+)
 from app.schemas.report import ReportContent
 
 
@@ -32,7 +41,8 @@ class DoctorReportListItem(CamelModel):
     id: int = Field(ge=1)
     report_no: str = Field(min_length=1, max_length=40)
     report_type: ReportType
-    ai_consultation_id: int = Field(ge=1)
+    ai_consultation_id: int | None = Field(default=None, ge=1)
+    mdt_consultation_id: int | None = Field(default=None, ge=1)
     title: str = Field(min_length=1, max_length=200)
     patient_id: int = Field(ge=1)
     patient_name: str = Field(min_length=1, max_length=64)
@@ -76,15 +86,36 @@ class DoctorConsultationInfo(CamelModel):
     ended_at: datetime | None = None
 
 
+class DoctorMdtConsultationInfo(CamelModel):
+    """MDT consultation context required by an MDT report reviewer."""
+
+    id: int = Field(ge=1)
+    consultation_no: str = Field(min_length=1, max_length=32)
+    topic: str = Field(min_length=1, max_length=200)
+    reason: str | None = None
+    chief_complaint: str | None = None
+    status: MdtConsultationStatus
+    stage: int = Field(ge=1, le=5)
+    collaboration_status: MdtCollaborationStatus
+    ai_step: int = Field(ge=0, le=6)
+    ai_round: int = Field(ge=0)
+    fee_type: MdtFeeType
+    fee_amount: Decimal = Field(ge=0)
+    fee_confirmed_amount: Decimal | None = Field(default=None, ge=0)
+    started_at: datetime | None = None
+    ended_at: datetime | None = None
+
+
 class DoctorReportDetail(DoctorReportListItem):
-    """Full doctor-facing report detail, including the unopened report body."""
+    """Full doctor-facing AI or MDT report detail for review."""
 
     reviewer_comment: str | None = None
     published_at: datetime | None = None
     content: ReportContent
     patient: DoctorPatientInfo
-    consultation: DoctorConsultationInfo
-    messages: list[ConsultationMessage]
+    consultation: DoctorConsultationInfo | None = None
+    mdt_consultation: DoctorMdtConsultationInfo | None = None
+    messages: list[ConsultationMessage] = Field(default_factory=list)
 
 
 class ApproveMedicalReportRequest(CamelModel):

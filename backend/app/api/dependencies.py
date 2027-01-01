@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from typing import Annotated
+from collections.abc import Callable
+from typing import Annotated, Any
 
 from fastapi import Depends, HTTPException, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
@@ -35,6 +36,15 @@ from app.services.doctor_report_review_service import (
     DoctorReportReviewService,
 )
 from app.services.medical_report_service import MedicalReportService
+from app.services.mdt_collaboration_background import (
+    run_mdt_rediscussion_background,
+    run_mdt_stage3_background,
+)
+from app.services.mdt_consultation_service import MdtConsultationService
+from app.services.mdt_final_opinion_service import MdtFinalOpinionService
+from app.services.mdt_message_service import MdtMessageService
+from app.services.mdt_payment_service import MdtPaymentService
+from app.services.mdt_report_service import MdtReportService
 
 _bearer = HTTPBearer(auto_error=False)
 _UNAUTHORIZED_HEADERS = {"WWW-Authenticate": "Bearer"}
@@ -224,3 +234,41 @@ def get_medical_report_service(
     ],
 ) -> MedicalReportService:
     return MedicalReportService(db, report_generator)
+
+
+def get_mdt_consultation_service(
+    db: Annotated[Session, Depends(get_db)],
+) -> MdtConsultationService:
+    return MdtConsultationService(db)
+
+
+def get_mdt_message_service(
+    db: Annotated[Session, Depends(get_db)],
+) -> MdtMessageService:
+    return MdtMessageService(db)
+
+
+def get_mdt_background_runner() -> Callable[[int, Any], None]:
+    return run_mdt_stage3_background
+
+
+def get_mdt_rediscussion_background_runner() -> Callable[[int, Any], None]:
+    return run_mdt_rediscussion_background
+
+
+def get_mdt_final_opinion_service(
+    db: Annotated[Session, Depends(get_db)],
+) -> MdtFinalOpinionService:
+    return MdtFinalOpinionService(db)
+
+
+def get_mdt_payment_service(
+    db: Annotated[Session, Depends(get_db)],
+) -> MdtPaymentService:
+    return MdtPaymentService(db)
+
+
+def get_mdt_report_service(
+    db: Annotated[Session, Depends(get_db)],
+) -> MdtReportService:
+    return MdtReportService(db)

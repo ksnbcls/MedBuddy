@@ -11,6 +11,7 @@ from sqlalchemy.orm import Session
 
 from app.schemas.doctor_report import (
     DoctorConsultationInfo,
+    DoctorMdtConsultationInfo,
     DoctorPatientInfo,
     DoctorReportDetail,
     DoctorReportListItem,
@@ -19,6 +20,9 @@ from app.schemas.doctor_report import (
 )
 from app.schemas.enums import (
     ConsultationStatus,
+    MdtCollaborationStatus,
+    MdtConsultationStatus,
+    MdtFeeType,
     ReportReviewStatus,
     ReportType,
 )
@@ -34,6 +38,7 @@ from app.services.medical_report_errors import MedicalReportStateError
 from app.services.medical_report_service import parse_report_content
 
 _REPORT_TYPE_AI = 1
+_REPORT_TYPE_MDT = 2
 _REVIEW_STATUS_PENDING = 0
 _REVIEW_STATUS_APPROVED = 1
 _REVIEW_STATUS_RETURNED = 2
@@ -64,6 +69,24 @@ _CONSULTATION_STATUS_FROM_INT = {
     1: ConsultationStatus.completed,
     2: ConsultationStatus.cancelled,
 }
+_MDT_CONSULTATION_STATUS_FROM_INT = {
+    0: MdtConsultationStatus.scheduled,
+    1: MdtConsultationStatus.in_progress,
+    2: MdtConsultationStatus.completed,
+    3: MdtConsultationStatus.cancelled,
+}
+_MDT_COLLABORATION_STATUS_FROM_INT = {
+    0: MdtCollaborationStatus.idle,
+    1: MdtCollaborationStatus.pending,
+    2: MdtCollaborationStatus.analyzing,
+    3: MdtCollaborationStatus.awaiting_review,
+    4: MdtCollaborationStatus.revising,
+    5: MdtCollaborationStatus.confirmed,
+}
+_MDT_FEE_TYPE_FROM_INT = {
+    0: MdtFeeType.free,
+    1: MdtFeeType.paid,
+}
 
 _REPORT_SELECT = """
 SELECT
@@ -71,6 +94,7 @@ SELECT
   mr.report_no,
   mr.report_type,
   mr.ai_consultation_id,
+  mr.mdt_consultation_id,
   mr.patient_id,
   mr.title,
   mr.report_content,
@@ -85,39 +109,61 @@ FROM medical_report AS mr
 """
 
 _PENDING_ELIGIBLE = """
-mr.report_type = 1
-AND mr.review_status IN (0, 3)
-AND (
-  EXISTS (
-    SELECT 1
-    FROM report_review_task AS assigned_task
-    WHERE assigned_task.report_id = mr.id
-      AND assigned_task.status IN (0, 1)
-      AND assigned_task.doctor_id = :doctor_id
-  )
-  OR (
-    NOT EXISTS (
+(
+  mr.report_type = 1
+  AND mr.review_status IN (0, 3)
+  AND (
+    EXISTS (
       SELECT 1
-      FROM report_review_task AS any_active_task
-      WHERE any_active_task.report_id = mr.id
-        AND any_active_task.status IN (0, 1)
+      FROM report_review_task AS assigned_task
+      WHERE assigned_task.report_id = mr.id
+        AND assigned_task.status IN (0, 1)
+        AND assigned_task.doctor_id = :doctor_id
     )
-    AND (
-      mr.reviewer_doctor_id = :doctor_id
-      OR (
-        mr.reviewer_doctor_id IS NULL
-        AND (
-          mr.preferred_reviewer_doctor_id IS NULL
-          OR mr.preferred_reviewer_doctor_id = :doctor_id
-        )
-        AND EXISTS (
-          SELECT 1
-          FROM doctor_patient_relation AS relation
-          WHERE relation.doctor_id = :doctor_id
-            AND relation.patient_id = mr.patient_id
-            AND relation.status = 'accepted'
+    OR (
+      NOT EXISTS (
+        SELECT 1
+        FROM report_review_task AS any_active_task
+        WHERE any_active_task.report_id = mr.id
+          AND any_active_task.status IN (0, 1)
+      )
+      AND (
+        mr.reviewer_doctor_id = :doctor_id
+        OR (
+          mr.reviewer_doctor_id IS NULL
+          AND (
+            mr.preferred_reviewer_doctor_id IS NULL
+            OR mr.preferred_reviewer_doctor_id = :doctor_id
+          )
+          AND EXISTS (
+            SELECT 1
+            FROM doctor_patient_relation AS relation
+            WHERE relation.doctor_id = :doctor_id
+              AND relation.patient_id = mr.patient_id
+              AND relation.status = 'accepted'
+          )
         )
       )
+    )
+  )
+)
+OR (
+  mr.report_type = 2
+  AND mr.review_status IN (0, 3)
+  AND mr.reviewer_doctor_id = :doctor_id
+  AND (
+    EXISTS (
+      SELECT 1
+      FROM report_review_task AS mdt_assigned_task
+      WHERE mdt_assigned_task.report_id = mr.id
+        AND mdt_assigned_task.status IN (0, 1)
+        AND mdt_assigned_task.doctor_id = :doctor_id
+    )
+    OR NOT EXISTS (
+      SELECT 1
+      FROM report_review_task AS mdt_active_task
+      WHERE mdt_active_task.report_id = mr.id
+        AND mdt_active_task.status IN (0, 1)
     )
   )
 )
@@ -129,6 +175,7 @@ SELECT
   mr.report_no,
   mr.report_type,
   mr.ai_consultation_id,
+  mr.mdt_consultation_id,
   mr.patient_id,
   mr.title,
   mr.review_status,
@@ -222,7 +269,15 @@ class DoctorReportReviewService:
         report_id: int,
     ) -> DoctorReportDetail:
         report = self._report_row(report_id)
-        if report is None or report["report_type"] != _REPORT_TYPE_AI:
+        if report is None or report["report_type"] not in {
+            _REPORT_TYPE_AI,
+            _REPORT_TYPE_MDT,
+        }:
+            raise DoctorReportNotFoundError("medical report was not found")
+        if (
+            report["report_type"] == _REPORT_TYPE_MDT
+            and report["reviewer_doctor_id"] != doctor_id
+        ):
             raise DoctorReportNotFoundError("medical report was not found")
         active_task = self._active_review_task(report_id)
         if not self._can_view(doctor_id, report, active_task):
@@ -281,7 +336,15 @@ class DoctorReportReviewService:
     ) -> DoctorReportDetail:
         try:
             report = self._report_row(report_id, for_update=True)
-            if report is None or report["report_type"] != _REPORT_TYPE_AI:
+            if report is None or report["report_type"] not in {
+                _REPORT_TYPE_AI,
+                _REPORT_TYPE_MDT,
+            }:
+                raise DoctorReportNotFoundError("medical report was not found")
+            if (
+                report["report_type"] == _REPORT_TYPE_MDT
+                and report["reviewer_doctor_id"] != doctor_id
+            ):
                 raise DoctorReportNotFoundError("medical report was not found")
 
             active_task = self._active_review_task(
@@ -373,6 +436,7 @@ class DoctorReportReviewService:
                 task_id=task_id,
                 comment=comment,
                 operation_type=operation_type,
+                report_type=int(report["report_type"]),
             )
             self._session.commit()
         except (
@@ -438,6 +502,12 @@ class DoctorReportReviewService:
         report: Mapping[str, Any],
         active_task: Mapping[str, Any] | None,
     ) -> bool:
+        if report["report_type"] == _REPORT_TYPE_MDT:
+            if report["reviewer_doctor_id"] != doctor_id:
+                return False
+            if active_task is not None:
+                return int(active_task["doctor_id"]) == doctor_id
+            return True
         if active_task is not None:
             return int(active_task["doctor_id"]) == doctor_id
         if report["reviewer_doctor_id"] == doctor_id:
@@ -462,6 +532,8 @@ class DoctorReportReviewService:
         doctor_id: int,
         report: Mapping[str, Any],
     ) -> bool:
+        if report["report_type"] == _REPORT_TYPE_MDT:
+            return report["reviewer_doctor_id"] == doctor_id
         if report["reviewer_doctor_id"] is not None:
             return report["reviewer_doctor_id"] == doctor_id
         preferred = report["preferred_reviewer_doctor_id"]
@@ -583,11 +655,16 @@ class DoctorReportReviewService:
         task_id: int,
         comment: str | None,
         operation_type: str,
+        report_type: int,
     ) -> None:
         action_label = "审核通过" if review_status == 1 else "退回"
+        report_label = (
+            "AI 问诊报告" if report_type == _REPORT_TYPE_AI else "MDT 会诊报告"
+        )
         detail = {
             "reportId": report_id,
             "reportNo": report_no,
+            "reportType": report_type,
             "patientId": patient_id,
             "doctorId": doctor_id,
             "reviewStatus": review_status,
@@ -612,7 +689,7 @@ class DoctorReportReviewService:
                 "target_type": _AUDIT_TARGET_TYPE,
                 "target_id": report_id,
                 "operation_description": (
-                    f"医生{action_label} AI 问诊报告 {report_no}"
+                    f"医生{action_label} {report_label} {report_no}"
                 ),
                 "detail": json.dumps(detail, ensure_ascii=False),
             },
@@ -632,17 +709,31 @@ class DoctorReportReviewService:
             ) from exc
 
         patient = self._patient(report["patient_id"])
-        consultation = self._consultation(
-            report["ai_consultation_id"],
-            expected_patient_id=report["patient_id"],
-        )
-        messages = self._messages(report["ai_consultation_id"])
         latest_task = active_task or self._latest_review_task(report["id"])
         item = self._list_item(
             report,
             patient_name=patient.real_name,
             task=latest_task,
         )
+        if report["report_type"] == _REPORT_TYPE_MDT:
+            return DoctorReportDetail(
+                **item.model_dump(),
+                reviewer_comment=report["reviewer_comment"],
+                published_at=report["published_at"],
+                content=content,
+                patient=patient,
+                consultation=None,
+                mdt_consultation=self._mdt_consultation(
+                    report["mdt_consultation_id"],
+                    expected_patient_id=report["patient_id"],
+                ),
+                messages=[],
+            )
+        consultation = self._consultation(
+            report["ai_consultation_id"],
+            expected_patient_id=report["patient_id"],
+        )
+        messages = self._messages(report["ai_consultation_id"])
         return DoctorReportDetail(
             **item.model_dump(),
             reviewer_comment=report["reviewer_comment"],
@@ -650,6 +741,7 @@ class DoctorReportReviewService:
             content=content,
             patient=patient,
             consultation=consultation,
+            mdt_consultation=None,
             messages=messages,
         )
 
@@ -707,6 +799,57 @@ class DoctorReportReviewService:
             chief_complaint=row["chief_complaint"],
             status=status,
             risk_level=try_parse_risk_level(row["state_json"]),
+            started_at=row["started_at"],
+            ended_at=row["ended_at"],
+        )
+
+    def _mdt_consultation(
+        self,
+        consultation_id: int | None,
+        *,
+        expected_patient_id: int,
+    ) -> DoctorMdtConsultationInfo:
+        if consultation_id is None:
+            raise DoctorReportStateError(
+                "MDT report has no consultation source"
+            )
+        row = self._session.execute(
+            text(
+                "SELECT id, patient_id, consultation_no, topic, reason, "
+                "chief_complaint, status, stage, collaboration_status, "
+                "ai_step, ai_round, fee_type, fee_amount, "
+                "fee_confirmed_amount, started_at, ended_at "
+                "FROM mdt_consultation WHERE id = :consultation_id"
+            ),
+            {"consultation_id": consultation_id},
+        ).mappings().first()
+        if row is None:
+            raise DoctorReportStateError("MDT consultation is missing")
+        if row["patient_id"] != expected_patient_id:
+            raise DoctorReportStateError(
+                "MDT consultation patient does not match the report"
+            )
+        status = _MDT_CONSULTATION_STATUS_FROM_INT.get(row["status"])
+        collaboration = _MDT_COLLABORATION_STATUS_FROM_INT.get(
+            row["collaboration_status"]
+        )
+        fee_type = _MDT_FEE_TYPE_FROM_INT.get(row["fee_type"])
+        if status is None or collaboration is None or fee_type is None:
+            raise DoctorReportStateError("MDT consultation state is invalid")
+        return DoctorMdtConsultationInfo(
+            id=row["id"],
+            consultation_no=row["consultation_no"],
+            topic=row["topic"],
+            reason=row["reason"],
+            chief_complaint=row["chief_complaint"],
+            status=status,
+            stage=row["stage"],
+            collaboration_status=collaboration,
+            ai_step=row["ai_step"],
+            ai_round=row["ai_round"],
+            fee_type=fee_type,
+            fee_amount=row["fee_amount"],
+            fee_confirmed_amount=row["fee_confirmed_amount"],
             started_at=row["started_at"],
             ended_at=row["ended_at"],
         )
@@ -779,13 +922,22 @@ class DoctorReportReviewService:
             raise DoctorReportStateError(
                 "medical report review status is invalid"
             )
-        if row["report_type"] != _REPORT_TYPE_AI:
+        if row["report_type"] == _REPORT_TYPE_AI:
+            report_type = ReportType.ai_consultation
+            ai_consultation_id = row["ai_consultation_id"]
+            mdt_consultation_id = None
+        elif row["report_type"] == _REPORT_TYPE_MDT:
+            report_type = ReportType.mdt_consultation
+            ai_consultation_id = None
+            mdt_consultation_id = row["mdt_consultation_id"]
+        else:
             raise DoctorReportStateError("medical report type is invalid")
         return DoctorReportListItem(
             id=row["id"],
             report_no=row["report_no"],
-            report_type=ReportType.ai_consultation,
-            ai_consultation_id=row["ai_consultation_id"],
+            report_type=report_type,
+            ai_consultation_id=ai_consultation_id,
+            mdt_consultation_id=mdt_consultation_id,
             title=row["title"],
             patient_id=row["patient_id"],
             patient_name=patient_name,

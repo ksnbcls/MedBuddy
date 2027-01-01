@@ -7,6 +7,7 @@ from typing import Any
 
 from sqlalchemy import (
     CheckConstraint,
+    Computed,
     DateTime,
     FetchedValue,
     ForeignKey,
@@ -202,3 +203,102 @@ class MedicalReport(Base):
 
     patient: Mapped[Patient] = relationship("Patient")
     ai_consultation: Mapped[AIConsultation | None] = relationship("AIConsultation")
+
+
+class ReportReviewTask(Base):
+    __tablename__ = "report_review_task"
+    __table_args__ = (
+        UniqueConstraint(
+            "active_report_id",
+            name="uk_report_review_task_active_report",
+        ),
+        Index(
+            "idx_report_review_task_report_status",
+            "report_id",
+            "status",
+        ),
+        Index(
+            "idx_report_review_task_doctor_status",
+            "doctor_id",
+            "status",
+        ),
+        Index(
+            "idx_report_review_task_status_created",
+            "status",
+            "created_at",
+        ),
+        CheckConstraint(
+            "status IN (0, 1, 2, 3, 4)",
+            name="chk_report_review_task_status",
+        ),
+        CheckConstraint(
+            "(status = 3 AND outcome IS NOT NULL AND outcome IN (1, 2)) OR "
+            "(status <> 3 AND outcome IS NULL)",
+            name="chk_report_review_task_outcome",
+        ),
+        CheckConstraint(
+            "(status = 0 AND accepted_at IS NULL AND completed_at IS NULL "
+            "AND closed_at IS NULL) OR "
+            "(status = 1 AND accepted_at IS NOT NULL AND completed_at IS NULL "
+            "AND closed_at IS NULL) OR "
+            "(status = 2 AND accepted_at IS NULL AND completed_at IS NULL "
+            "AND closed_at IS NOT NULL) OR "
+            "(status = 3 AND accepted_at IS NOT NULL AND completed_at IS NOT NULL "
+            "AND closed_at IS NOT NULL) OR "
+            "(status = 4 AND completed_at IS NULL AND closed_at IS NOT NULL)",
+            name="chk_report_review_task_times",
+        ),
+        CheckConstraint(
+            "(completed_at IS NULL OR closed_at IS NULL "
+            "OR completed_at <= closed_at) AND "
+            "(accepted_at IS NULL OR completed_at IS NULL "
+            "OR accepted_at <= completed_at) AND "
+            "(status <> 4 OR accepted_at IS NULL OR accepted_at <= closed_at)",
+            name="chk_report_review_task_time_order",
+        ),
+    )
+
+    id: Mapped[int] = mapped_column(
+        BIGINT(unsigned=True), primary_key=True, autoincrement=True
+    )
+    report_id: Mapped[int] = mapped_column(
+        BIGINT(unsigned=True),
+        ForeignKey(
+            "medical_report.id",
+            name="fk_report_review_task_report",
+            ondelete="RESTRICT",
+            onupdate="RESTRICT",
+        ),
+        nullable=False,
+    )
+    doctor_id: Mapped[int] = mapped_column(
+        BIGINT(unsigned=True),
+        ForeignKey(
+            "doctor.id",
+            name="fk_report_review_task_doctor",
+            ondelete="RESTRICT",
+            onupdate="RESTRICT",
+        ),
+        nullable=False,
+    )
+    status: Mapped[int] = mapped_column(
+        TINYINT(unsigned=True), nullable=False, server_default=text("0")
+    )
+    outcome: Mapped[int | None] = mapped_column(
+        TINYINT(unsigned=True), nullable=True
+    )
+    reason: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime, nullable=False, server_default=text("CURRENT_TIMESTAMP")
+    )
+    accepted_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    completed_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    closed_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    active_report_id: Mapped[int | None] = mapped_column(
+        BIGINT(unsigned=True),
+        Computed(
+            "CASE WHEN status IN (0, 1) THEN report_id ELSE NULL END",
+            persisted=True,
+        ),
+        nullable=True,
+    )

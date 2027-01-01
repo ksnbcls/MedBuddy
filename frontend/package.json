@@ -18,6 +18,7 @@
     "axios": "^1.22.0",
     "element-plus": "^2.14.9",
     "pinia": "^4.0.3",
+    "rtc-asr-bridge": "file:rtc-asr-bridge-1.0.0.tgz",
     "vue": "^3.5.42",
     "vue-router": "^5.3.1"
   },

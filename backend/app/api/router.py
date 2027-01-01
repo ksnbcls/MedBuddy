@@ -14,6 +14,9 @@ from app.api.doctor_medical_reports import (
 )
 from app.api.health import router as health_router
 from app.api.medical_reports import router as medical_reports_router
+from app.api.mdt_consultations import router as mdt_consultations_router
+from app.api.mdt_final_opinions import router as mdt_final_opinions_router
+from app.api.mdt_payments import router as mdt_payments_router
 
 api_router = APIRouter()
 api_router.include_router(health_router, prefix="/health", tags=["health"])
@@ -36,4 +39,16 @@ api_router.include_router(
     doctor_medical_reports_router,
     prefix="/doctor/medical-reports",
     tags=["doctor-medical-reports"],
+)
+api_router.include_router(
+    mdt_consultations_router,
+    tags=["mdt-consultations"],
+)
+api_router.include_router(
+    mdt_final_opinions_router,
+    tags=["mdt-final-opinions"],
+)
+api_router.include_router(
+    mdt_payments_router,
+    tags=["mdt-payments"],
 )

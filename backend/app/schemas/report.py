@@ -47,12 +47,13 @@ class ReportContent(CamelModel):
 
 
 class MedicalReportListItem(CamelModel):
-    """Patient-visible AI medical-report metadata without report body."""
+    """Patient-visible AI/MDT medical-report metadata without report body."""
 
     id: int = Field(ge=1)
     report_no: str = Field(min_length=1, max_length=40)
     report_type: ReportType
-    ai_consultation_id: int = Field(ge=1)
+    ai_consultation_id: int | None = Field(default=None, ge=1)
+    mdt_consultation_id: int | None = Field(default=None, ge=1)
     title: str = Field(min_length=1, max_length=200)
     review_status: ReportReviewStatus
     content_available: bool

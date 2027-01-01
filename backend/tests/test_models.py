@@ -12,29 +12,53 @@ from app.models import (
     Account,
     AIConsultation,
     AIConsultationMessage,
+    Doctor,
     MedicalReport,
+    MdtConsultation,
+    MdtConsultationDoctor,
+    MdtConsultationMessage,
+    MdtFinalOpinion,
+    MdtStageSummary,
     Patient,
     PatientCase,
     PatientHealthProfile,
+    PaymentOrder,
+    ReportReviewTask,
 )
 
 MODELS = (
     Account,
+    Doctor,
     Patient,
     PatientHealthProfile,
     PatientCase,
     AIConsultation,
     AIConsultationMessage,
     MedicalReport,
+    ReportReviewTask,
+    PaymentOrder,
+    MdtConsultation,
+    MdtConsultationDoctor,
+    MdtConsultationMessage,
+    MdtStageSummary,
+    MdtFinalOpinion,
 )
 MAPPED_TABLES = {
     "account",
+    "doctor",
     "patient",
     "patient_health_profile",
     "patient_case",
     "ai_consultation",
     "ai_consultation_message",
     "medical_report",
+    "report_review_task",
+    "payment_order",
+    "mdt_consultation",
+    "mdt_consultation_doctor",
+    "mdt_consultation_message",
+    "mdt_stage_summary",
+    "mdt_final_opinion",
 }
 
 
@@ -226,6 +250,18 @@ def test_relationships_are_configured() -> None:
         relationship.key for relationship in sa_inspect(MedicalReport).relationships
     }
     assert {"patient", "ai_consultation"} <= report_relationships
+
+    mdt_consultation_relationships = {
+        relationship.key
+        for relationship in sa_inspect(MdtConsultation).relationships
+    }
+    assert {"patient", "doctors"} <= mdt_consultation_relationships
+
+    mdt_doctor_relationships = {
+        relationship.key
+        for relationship in sa_inspect(MdtConsultationDoctor).relationships
+    }
+    assert {"consultation", "doctor"} <= mdt_doctor_relationships
 
 
 def test_metadata_sorting_does_not_require_unmapped_reference_tables() -> None:

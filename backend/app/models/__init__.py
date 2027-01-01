@@ -9,15 +9,32 @@ migration is performed here, and the real database constraints are unchanged.
 
 from app.models.account import Account
 from app.models.consultation import AIConsultation, AIConsultationMessage
+from app.models.doctor import Doctor
+from app.models.mdt import (
+    MdtConsultation,
+    MdtConsultationDoctor,
+    MdtConsultationMessage,
+    MdtFinalOpinion,
+    MdtStageSummary,
+)
 from app.models.patient import Patient, PatientCase, PatientHealthProfile
-from app.models.report import MedicalReport
+from app.models.payment import PaymentOrder
+from app.models.report import MedicalReport, ReportReviewTask
 
 __all__ = [
     "Account",
     "AIConsultation",
     "AIConsultationMessage",
+    "Doctor",
     "MedicalReport",
+    "MdtConsultation",
+    "MdtConsultationDoctor",
+    "MdtConsultationMessage",
+    "MdtFinalOpinion",
+    "MdtStageSummary",
     "Patient",
     "PatientCase",
     "PatientHealthProfile",
+    "PaymentOrder",
+    "ReportReviewTask",
 ]
